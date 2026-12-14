@@ -1,4 +1,7 @@
 {
+  "env": {
+    "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "40"
+  },
   "includeCoAuthoredBy": false,
   "permissions": {
     "deny": [
@@ -7,7 +10,7 @@
     ],
     "defaultMode": "auto"
   },
-  "model": "opus",
+  "model": "opus[1m]",
   "skillOverrides": {
     "apply-react-conventions": "off",
     "apply-redux-conventions": "off",
@@ -63,6 +66,36 @@
             "command": "~/.claude/hooks/tmux-rename.sh"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh -c 'rex __internal session-start --agent claude 2>/dev/null || true'",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/wiki-usage-log.sh 2>/dev/null || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Read|Grep|Glob|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/wiki-usage-log.sh 2>/dev/null || true",
+            "timeout": 5
+          }
+        ]
       }
     ]
   },
@@ -75,7 +108,8 @@
     "swift-lsp@claude-plugins-official": true,
     "visual-explainer@visual-explainer-marketplace": false,
     "zendesk-mcp@gingerlabs-claude-plugins": false,
-    "ios-release@gingerlabs-claude-plugins": true
+    "ios-release@gingerlabs-claude-plugins": true,
+    "firebase@firebase": true
   },
   "extraKnownMarketplaces": {
     "visual-explainer-marketplace": {
@@ -88,6 +122,12 @@
       "source": {
         "source": "directory",
         "path": "/Users/danielsusman/Developer/gingerlabs-claude-plugins"
+      }
+    },
+    "firebase": {
+      "source": {
+        "source": "github",
+        "repo": "firebase/agent-skills"
       }
     }
   },
