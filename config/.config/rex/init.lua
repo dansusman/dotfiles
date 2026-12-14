@@ -613,12 +613,14 @@ local SHORTCUTS = {
     { "shift+cmd+o", "claude_resume", "Resume a Claude conversation" },
     { "cmd+g", "lazygit", "Lazygit" },
     { "shift+cmd+g", "review_changes", "Review changes in Plannotator" },
+    { "shift+cmd+t", "pr_table", "PR comment tables (open or generate)" },
   } },
   { "Move around", {
     { "cmd+k", "session.switch", "Change session", builtin = true },
     { "cmd+p", "pane.go_to", "Go to anything", builtin = true },
     { "shift+cmd+k", "pane.go_to", "Go to anything (sesh muscle memory)" },
     { "shift+cmd+w", "close_sessions", "Close sessions (pick several)" },
+    { "ctrl+cmd+t", "session.undo_close", "Undo close" },
     { "ctrl+cmd+g", "pane.go_to_directory", "Go to directory" },
     { "ctrl+cmd+h", "pane.focus.left", "Focus pane left" },
     { "ctrl+cmd+j", "pane.focus.down", "Focus pane down" },
@@ -628,7 +630,6 @@ local SHORTCUTS = {
     { "shift+cmd+p", "client.palette.toggle", "Command palette", builtin = true },
   } },
   { "Palette only", {
-    { nil, "pr_table", "PR comment tables…" },
     { nil, "xcode", "Open worktree in Xcode" },
     { nil, "cleanup_worktree", "Delete this worktree and session…" },
   } },
