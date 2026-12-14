@@ -119,7 +119,8 @@
 	# Usage: git squash [branch] - defaults to parent commit if no branch specified
 	parent-commit = "!f() { CURRENT=$(git branch --show-current); git log --format=\"%H\" | while read commit; do other_branch=$(git branch --contains \"$commit\" --format=\"%(refname:short)\" | grep -v \"^$CURRENT$\" | head -1); if [ -n \"$other_branch\" ]; then echo \"$commit\"; break; fi; done; }; f"
 	squash = "!f() { TARGET=${1:-$(git parent-commit)}; git rebase -i --autosquash $(git merge-base HEAD ${TARGET:-origin/staging}); }; f"
-	dfst = "!f() { git diff $(git parent-commit) --stat; }; f"
+	# Diff stat against the parent commit, counting untracked files via a throwaway index
+	dfst = "!f() { base=$(git parent-commit); idx=$(mktemp); cp \"$(git rev-parse --git-path index)\" \"$idx\"; GIT_INDEX_FILE=\"$idx\" git add -N :/; GIT_INDEX_FILE=\"$idx\" git diff \"$base\" --stat; rm -f \"$idx\"; }; f"
 	append = town append
 	compress = town compress
 	contribute = town contribute
