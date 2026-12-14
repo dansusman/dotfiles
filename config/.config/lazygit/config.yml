@@ -23,3 +23,5 @@ gui:
   sidePanelWidth: 0.3333
   nerdFontsVersion: "3"
   showNumstatInFilesView: true
+
+quitOnTopLevelReturn: true
