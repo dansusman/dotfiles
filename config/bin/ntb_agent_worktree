@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Create a transient agent worktree with a purpose-driven one-word name
-# and launch `claude-safe` in a tmux session.
+# and launch `claude-safe` in a tmux or Rex session.
 set -Eeuo pipefail
 
 cd ~/Developer/notability/ || exit 1
@@ -40,14 +40,8 @@ git worktree add "$WORKTREE" -b "$BRANCH" origin/staging
 
 cd "$WORKTREE" || exit 1
 
-# Build a tmux session for this worktree with two windows.
-# Use absolute paths since tmux runs commands via /bin/sh (no shell aliases like `cs`).
 SESSION="agent-$NAME"
-CLAUDE_BIN="$HOME/bin/claude-safe"
-
-tmux new-session -d -s "$SESSION" -c "$PWD" -n "claude" \
-  "$CLAUDE_BIN; exec ${SHELL:-zsh}"
+mux new "$SESSION" "$PWD" claude claude-safe
 
 # Tear down the launcher session and jump into the new one.
-tmux switch-client -t "$SESSION" 2>/dev/null || sesh connect "$SESSION"
-tmux kill-session -t "new agent" 2>/dev/null || true
+mux switch "$SESSION" && mux kill "new agent" 2>/dev/null

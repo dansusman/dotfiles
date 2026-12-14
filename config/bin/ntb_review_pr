@@ -139,9 +139,8 @@ fi
 cd "$WORKTREE" || exit 1
 
 SESSION="review-pr-$PR_NUMBER"
-tmux new-session -d -s "$SESSION" -c "$PWD" -n "code"  "$SHELL"
-tmux new-window  -t "$SESSION" -c "$PWD" -n "pr"      "GLAMOUR_STYLE=light gh pr view $PR_NUMBER; $SHELL"
-tmux select-window -t "$SESSION:code"
+mux new "$SESSION" "$PWD" code
+mux window "$SESSION" "$PWD" pr "GLAMOUR_STYLE=light gh pr view $PR_NUMBER"
+mux select-window "$SESSION" code
 
-tmux switch-client -t "$SESSION" 2>/dev/null || sesh connect "$SESSION"
-tmux kill-session -t "their pr" 2>/dev/null || true
+mux switch "$SESSION" && mux kill "their pr" 2>/dev/null

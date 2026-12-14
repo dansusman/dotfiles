@@ -1,6 +1,9 @@
 #!/bin/zsh
-# Open ios/Notability.xcodeproj for the worktree of the most recently active tmux client.
+# Open ios/Notability.xcodeproj for the worktree containing DIR, or of the most
+# recently active tmux client when DIR is omitted.
 # Mirrors the `q` alias (close Xcode windows, then open the project) without a picker.
+#
+# Usage: open-session-xcode [DIR]
 
 emulate -L zsh
 setopt err_return no_unset pipe_fail
@@ -9,8 +12,8 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 
 notify() { osascript -e "display notification \"$1\" with title \"Session XC\""; }
 
-cwd=$(tmux list-clients -F '#{client_activity} #{pane_current_path}' 2>/dev/null \
-  | sort -rn | head -1 | cut -d' ' -f2-)
+cwd=${1:-$(tmux list-clients -F '#{client_activity} #{pane_current_path}' 2>/dev/null \
+  | sort -rn | head -1 | cut -d' ' -f2-)}
 
 if [[ -z "$cwd" ]]; then
   notify "No attached tmux client"

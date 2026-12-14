@@ -49,18 +49,14 @@ fi
 cd "$WORKTREE" || exit 1
 
 SESSION="release-pr-$PR_NUMBER"
-if ! tmux has-session -t "$SESSION" 2>/dev/null; then
-  tmux new-session -d -s "$SESSION" -c "$PWD" -n "code" "$SHELL"
+if ! mux has "$SESSION"; then
+  mux new "$SESSION" "$PWD" code
   if [ "$BARE" = false ]; then
-    tmux new-window -t "$SESSION" -c "$PWD" -n "whats-new"
-    tmux new-window -t "$SESSION" -c "$PWD" -n "beta-details"
-    tmux new-window -t "$SESSION" -c "$PWD" -n "callouts"
-    tmux send-keys -t "$SESSION:whats-new" 'cs "/ios-release:generate-whats-new"' Enter
-    tmux send-keys -t "$SESSION:beta-details" 'cs "/ios-release:generate-beta-test-details"' Enter
-    tmux send-keys -t "$SESSION:callouts" 'cs "/ios-release:support-callouts"' Enter
+    mux window "$SESSION" "$PWD" whats-new 'cs "/ios-release:generate-whats-new"'
+    mux window "$SESSION" "$PWD" beta-details 'cs "/ios-release:generate-beta-test-details"'
+    mux window "$SESSION" "$PWD" callouts 'cs "/ios-release:support-callouts"'
   fi
-  tmux select-window -t "$SESSION:code"
+  mux select-window "$SESSION" code
 fi
 
-tmux switch-client -t "$SESSION" 2>/dev/null || sesh connect "$SESSION"
-tmux kill-session -t "release" 2>/dev/null || true
+mux switch "$SESSION" && mux kill "release" 2>/dev/null

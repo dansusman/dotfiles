@@ -83,5 +83,4 @@ else
   fi
   cd "susman/$BRANCH" || exit
 fi
-sesh connect .
-tmux kill-session -t "new worktree"
+mux switch . && mux kill "new worktree"

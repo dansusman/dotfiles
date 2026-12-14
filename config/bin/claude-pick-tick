@@ -17,9 +17,7 @@ FRAME_FILE="${3:?frame file required}"
 cur=$(cat "$FRAME_FILE" 2>/dev/null || echo 0)
 echo $(( (cur + 1) % 1000000 )) > "$FRAME_FILE"
 
-# claude-status-map reads the daemon cache when present and projects it
-# to per-tmux-session rows. Cheap (just awk over a small file).
-claude-status-map > "$MAP_FILE" 2>/dev/null
+mux status-map > "$MAP_FILE" 2>/dev/null
 
 if grep -qE $'\trunning$|\twaiting$' "$MAP_FILE"; then
   sleep 0.12   # ~8fps animation

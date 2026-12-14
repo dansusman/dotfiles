@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+# Session operations for Rex inside a Rex pane ($REX_BLOCK), tmux otherwise.
+#
+# Usage:
+#   mux has SESSION
+#   mux new SESSION DIR WINDOW [COMMAND]       detached session; COMMAND is typed into its shell
+#   mux window SESSION DIR WINDOW [COMMAND]    add a window; COMMAND is typed into its shell
+#   mux select-window SESSION WINDOW
+#   mux switch TARGET                          show a session, sesh entry, or directory
+#   mux open DIR WINDOW COMMAND                show DIR's session in a new window running COMMAND
+#   mux kill SESSION
+#   mux root                                   name of the current repo, as session names start
+#   mux path SESSION
+#   mux preview TARGET
+#   mux sessions                               TSV: name, path
+#   mux status-map                             TSV: name, Claude status
+set -u
+
+type_command() {
+  [ -z "${3:-}" ] && return
+  rex send -s "$1" -b "$2" "$3" && rex send-key -s "$1" -b "$2" enter
+}
+
+rex_summary() {
+  rex do session_summary --json | jq --arg self "$REX_BLOCK" '[.[] | select(.block_id != $self)] | sort_by(.session_id) | reverse'
+}
+
+rex_session_id() {
+  rex ls --json | jq -r --arg name "$1" '.sessions[] | select(.label == $name) | .session_id' | head -n 1
+}
+
+dir_session_name() {
+  local dir=$1 common
+  common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || {
+    basename "$dir"
+    return
+  }
+  local repo_parent
+  repo_parent=$(dirname "$(dirname "$common")")
+  printf '%s\n' "${dir#"$repo_parent"/}"
+}
+
+worktree_session_name() {
+  dir_session_name "$(git -C "$1" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$1")"
+}
+
+rex_switch() {
+  local target=$1 sid entry dir name command=""
+  sid=$(rex_session_id "$target")
+  if [ -z "$sid" ]; then
+    entry=$(sesh list -c --json | jq -c --arg name "$target" '.[] | select(.Name == $name)')
+    if [ -n "$entry" ]; then
+      name=$target
+      dir=$(jq -r .Path <<<"$entry")
+      command=$(jq -r 'if .DisableStartupCommand then "" else .StartupCommand end' <<<"$entry")
+    else
+      dir=${target/#\~/$HOME}
+      [ -d "$dir" ] || { echo "mux: no session or directory named $target" >&2; return 1; }
+      dir=$(cd "$dir" && pwd)
+      name=$(dir_session_name "$dir")
+    fi
+    sid=$(rex_session_id "$name")
+    [ -z "$sid" ] && sid=$(rex_new "$name" "$dir" "$(basename "$dir")" "$command")
+  fi
+  rex do session.select session_id="$sid"
+}
+
+rex_open() {
+  local dir=$1 window=$2 command=$3 name sid created
+  name=$(worktree_session_name "$dir")
+  sid=$(rex_session_id "$name")
+  if [ -z "$sid" ]; then
+    sid=$(rex_new "$name" "$dir" "$window" "$command") || return
+  else
+    created=$(rex window new "$window" -s "$sid" -c "$dir" --json) || return
+    type_command "$sid" "$(jq -r '.block_ids[0]' <<<"$created")" "$command"
+  fi
+  rex do session.select session_id="$sid"
+}
+
+tmux_open() {
+  local dir=$1 window=$2 command=$3 name pane
+  name=$(worktree_session_name "$dir")
+  if tmux has-session -t "=$name" 2>/dev/null; then
+    pane=$(tmux new-window -d -P -F '#{pane_id}' -t "=$name:" -c "$dir" -n "$window")
+  else
+    pane=$(tmux new-session -d -P -F '#{pane_id}' -s "$name" -c "$dir" -n "$window")
+  fi
+  tmux send-keys -t "$pane" "$command" Enter
+  tmux select-window -t "$pane"
+  tmux switch-client -t "=$name"
+}
+
+rex_new() {
+  local created
+  local sid
+  created=$(rex new "$1" -c "$2" --window "$3" --json) || return
+  sid=$(jq -r .session_id <<<"$created")
+  type_command "$sid" "$(jq -r '.initial_windows[0].block_ids[0]' <<<"$created")" "${4:-}"
+  printf '%s\n' "$sid"
+}
+
+rex_cmd() {
+  case "$1" in
+    has) [ -n "$(rex_session_id "$2")" ] ;;
+    new) rex_new "$2" "$3" "$4" "${5:-}" >/dev/null ;;
+    window)
+      local sid created
+      sid=$(rex_session_id "$2")
+      created=$(rex window new "$4" -s "$sid" -c "$3" --focus=false --json) || return
+      type_command "$sid" "$(jq -r '.block_ids[0]' <<<"$created")" "${5:-}"
+      ;;
+    select-window)
+      local sid wid
+      sid=$(rex_session_id "$2")
+      wid=$(rex window ls -s "$sid" --json | jq -r --arg w "$3" '.windows[] | select(.label == $w) | .window_id' | head -n 1)
+      rex focus -s "$sid" "$wid"
+      ;;
+    switch) rex_switch "$2" ;;
+    open) rex_open "$2" "$3" "$4" ;;
+    kill) rex kill "$(rex_session_id "$2")" ;;
+    root)
+      local common
+      common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return
+      basename "$(dirname "$common")"
+      ;;
+    path) rex_summary | jq -r --arg name "$2" '.[] | select(.label == $name) | .path // empty' ;;
+    preview)
+      local target
+      target=$(rex_summary | jq -r --arg name "$2" '.[] | select(.label == $name and .block_id != null) | "\(.session_id) \(.block_id)"')
+      if [ -n "$target" ]; then
+        rex capture -s "${target% *}" -b "${target#* }" --trim | tail -n 200
+      else
+        sesh preview "$2"
+      fi
+      ;;
+    sessions) rex_summary | jq -r '.[] | [.label, .path] | @tsv' ;;
+    status-map) rex_summary | jq -r '.[] | select(.status != null) | [.label, .status] | @tsv' ;;
+    *) echo "mux: unknown command $1" >&2; return 2 ;;
+  esac
+}
+
+tmux_cmd() {
+  case "$1" in
+    has) tmux has-session -t "$2" 2>/dev/null ;;
+    new)
+      tmux new-session -d -s "$2" -c "$3" -n "$4"
+      [ -n "${5:-}" ] && tmux send-keys -t "$2:$4" "$5" Enter
+      ;;
+    window)
+      tmux new-window -d -t "$2" -c "$3" -n "$4"
+      [ -n "${5:-}" ] && tmux send-keys -t "$2:$4" "$5" Enter
+      ;;
+    select-window) tmux select-window -t "$2:$3" ;;
+    switch)
+      if tmux has-session -t "=$2" 2>/dev/null; then tmux switch-client -t "=$2"; else sesh connect "$2"; fi
+      ;;
+    open) tmux_open "$2" "$3" "$4" ;;
+    kill) tmux kill-session -t "$2" ;;
+    root) sesh root | sed 's/_/./g' ;;
+    path) tmux display -p -t "$2" '#{session_path}' ;;
+    preview) sesh preview "$2" ;;
+    sessions) tmux list-sessions -F '#S	#{session_path}' 2>/dev/null ;;
+    status-map) claude-status-map ;;
+    *) echo "mux: unknown command $1" >&2; return 2 ;;
+  esac
+}
+
+[ "$#" -eq 0 ] && { sed -n '2,18p' "$0"; exit 2; }
+
+if [ -n "${REX_BLOCK:-}" ]; then
+  rex_cmd "$@"
+else
+  tmux_cmd "$@"
+fi

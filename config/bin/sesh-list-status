@@ -4,10 +4,11 @@
 #
 # Glyphs:  running -> animated spinner (frame from $CLAUDE_FRAME_FILE)
 #          waiting ◐ | done ✓ | interrupted ⚠ | stale ✗ | idle (space)
-# Branch:  current git branch of the tmux session's path, empty otherwise.
+# Branch:  current git branch of the session's path, empty otherwise.
 #          Names of rows with a branch are padded so branches line up.
 # Default mode also lists worktrees of $SESH_WORKTREE_REPO that have no
-# tmux session yet, named by path so `sesh connect` opens them.
+# session yet, named by path so `mux switch` opens them.
+# Sessions come from `mux`, so the list is Rex's inside Rex and tmux's otherwise.
 set -u
 
 WORKTREE_REPO="${SESH_WORKTREE_REPO:-$HOME/Developer/notability}"
@@ -27,10 +28,10 @@ if [ -n "${CLAUDE_STATUS_MAP:-}" ] && [ -r "$CLAUDE_STATUS_MAP" ]; then
 else
   TMP_MAP="$(mktemp -t claude-status-map.XXXXXX)"
   MAP_FILE="$TMP_MAP"
-  claude-status-map > "$MAP_FILE" 2>/dev/null
+  mux status-map > "$MAP_FILE" 2>/dev/null
 fi
 
-tmux list-sessions -F '#S	#{session_path}' 2>/dev/null > "$SESSION_FILE"
+mux sessions > "$SESSION_FILE"
 
 while IFS=$'\t' read -r name path; do
   branch=$(git -C "$path" symbolic-ref --short -q HEAD 2>/dev/null) || continue
@@ -68,7 +69,25 @@ if [ -n "${CLAUDE_FRAME_FILE:-}" ] && [ -r "$CLAUDE_FRAME_FILE" ]; then
 fi
 SPIN="${frames[$((frame_idx % ${#frames[@]}))]}"
 
-sesh list "$@" | awk -v mapfile="$MAP_FILE" -v branchfile="$BRANCH_FILE" -v sessionfile="$SESSION_FILE" -v worktreefile="$WORKTREE_FILE" -v spin="$SPIN" '
+session_rows() {
+  if [ -z "${REX_BLOCK:-}" ]; then
+    sesh list "$@"
+    return
+  fi
+  case " $* " in
+    *" -t "*) rex_session_rows ;;
+    *" -c "*|*" -z "*) sesh list "$@" ;;
+    *) rex_session_rows; sesh list -c -z --icons ;;
+  esac
+}
+
+rex_session_rows() {
+  cut -f1 "$SESSION_FILE" | while IFS= read -r name; do
+    printf '\033[34m\xee\xaf\x88\033[39m %s\n' "$name"
+  done
+}
+
+session_rows "$@" | awk -v mapfile="$MAP_FILE" -v branchfile="$BRANCH_FILE" -v sessionfile="$SESSION_FILE" -v worktreefile="$WORKTREE_FILE" -v spin="$SPIN" '
   function load_tsv(file, into,   line, n) {
     while ((getline line < file) > 0) {
       n = index(line, "\t")

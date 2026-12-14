@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tear down a single worktree: build artifacts, worktree remove, DerivedData,
-# branch delete. Optionally kill an associated tmux session first.
+# branch delete. Optionally kill an associated tmux or Rex session first.
 #
 # Usage: ntb_cleanup_session_worktree <worktree-path> [session-name]
 #
@@ -74,9 +74,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   fi
 
   if [ -n "$SESSION" ]; then
-    if tmux has-session -t "$SESSION" 2>/dev/null; then
-      echo "💀 tmux kill-session $SESSION"
-      tmux kill-session -t "$SESSION" || true
+    if mux has "$SESSION"; then
+      echo "💀 kill session $SESSION"
+      mux kill "$SESSION" || true
     fi
   fi
 

@@ -6,6 +6,8 @@
 #   (claude-pick-tick) sleeps briefly between cycles so the spinner stays
 #   visible. When all sessions are idle, the chain throttles to a long
 #   sleep so reloads don't burn CPU.
+# - Runs under tmux (fzf-tmux popup) or inside a Rex floating pane; `mux`
+#   picks the backend for session operations.
 # - Mode (default/tmux/configs/zoxide/find) is held in a state file so
 #   ctrl-X switches survive the reload chain.
 # - Rows are tab-separated (<glyph> <icon>\t<name>\t<branch>), so {2} is
@@ -23,18 +25,21 @@ trap 'rm -f "$MAP_FILE" "$STATE_FILE" "$FRAME_FILE"' EXIT INT TERM
 
 echo default > "$STATE_FILE"
 echo 0 > "$FRAME_FILE"
-claude-status-map > "$MAP_FILE" 2>/dev/null
+mux status-map > "$MAP_FILE" 2>/dev/null
 export CLAUDE_STATUS_MAP="$MAP_FILE"
 export CLAUDE_FRAME_FILE="$FRAME_FILE"
 
 QUERY=""
 if [ "$ROOT_MODE" = "root" ]; then
-  QUERY="$(sesh root | sed 's/_/./g')/"
+  QUERY="$(mux root)/"
 fi
+
+FZF=(fzf-tmux -p 90%,90%)
+[ -n "${REX_BLOCK:-}" ] && FZF=(fzf)
 
 # initial render: same path as a tick (also seeds the spinner-on-load)
 selection=$(
-  sesh-list-status --icons | fzf-tmux -p 90%,90% --no-border \
+  sesh-list-status --icons | "${FZF[@]}" --no-border \
     --ansi \
     --delimiter '\t' --tabstop 1 --accept-nth 2 \
     --list-border \
@@ -43,7 +48,7 @@ selection=$(
     --color 'list-border:6,input-border:3,preview-border:4,header-bg:-1,header-border:6,current-bg:254,current-fg:-1,current-hl:5' \
     --input-border \
     --header-border \
-    --header '        ^a all ^t tmux ^g configs ^x zoxide ^d kill ^e cleanup ^f find' \
+    --header '        ^a all ^t sessions ^g configs ^x zoxide ^d kill ^e cleanup ^f find ^o xcode' \
     --bind 'tab:down,btab:up' \
     --bind 'ctrl-b:abort' \
     --bind "load:reload-sync(claude-pick-tick '$STATE_FILE' '$MAP_FILE' '$FRAME_FILE')" \
@@ -52,13 +57,14 @@ selection=$(
     --bind "ctrl-g:change-prompt(⚙️  )+execute-silent(echo configs > '$STATE_FILE')+reload(sesh-list-status -c --icons)" \
     --bind "ctrl-x:change-prompt(📁  )+execute-silent(echo zoxide > '$STATE_FILE')+reload(sesh-list-status -z --icons)" \
     --bind "ctrl-f:change-prompt(🔎  )+execute-silent(echo find > '$STATE_FILE')+reload(fd -H -d 2 -t d -E .Trash . ~ | sed $'s|^|\xc2\xa0 📁\t|')" \
-    --bind "ctrl-d:execute(tmux kill-session -t {2})+reload(sesh-list-status --icons)" \
-    --bind "ctrl-e:execute(s={2}; p=\$(tmux display -p -t \"\$s\" '#{session_path}' 2>/dev/null); if [ -z \"\$p\" ]; then echo '❌ no session path for '\"\$s\"; sleep 1; else dirty=\$(git -C \"\$p\" status --porcelain 2>/dev/null); if [ -n \"\$dirty\" ]; then echo \"⚠️  DIRTY worktree \$p:\"; printf '%s\n' \"\$dirty\"; echo; fi; if gum confirm \"Cleanup worktree \$p (kills session \$s, deletes branch + DerivedData)?\"; then ntb_cleanup_session_worktree \"\$p\" \"\$s\"; sleep 1; else echo '🛑 cancelled'; sleep 1; fi; fi)+reload(sesh-list-status --icons)" \
+    --bind "ctrl-d:execute(mux kill {2})+reload(sesh-list-status --icons)" \
+    --bind 'ctrl-o:execute-silent(open-session-xcode "$(mux path {2})" &)' \
+    --bind "ctrl-e:execute(s={2}; p=\$(mux path \"\$s\" 2>/dev/null); if [ -z \"\$p\" ]; then echo '❌ no session path for '\"\$s\"; sleep 1; else dirty=\$(git -C \"\$p\" status --porcelain 2>/dev/null); if [ -n \"\$dirty\" ]; then echo \"⚠️  DIRTY worktree \$p:\"; printf '%s\n' \"\$dirty\"; echo; fi; if gum confirm \"Cleanup worktree \$p (kills session \$s, deletes branch + DerivedData)?\"; then ntb_cleanup_session_worktree \"\$p\" \"\$s\"; sleep 1; else echo '🛑 cancelled'; sleep 1; fi; fi)+reload(sesh-list-status --icons)" \
     --preview-window 'right:70%' \
-    --preview 'sesh preview {2}'
+    --preview 'mux preview {2}'
 ) || true
 
 selection="${selection%"${selection##*[![:space:]]}"}"
 [ -z "$selection" ] && exit 0
 
-exec sesh connect "$selection"
+mux switch "$selection" || { echo; read -rsn1 -p "Press any key to close"; }
