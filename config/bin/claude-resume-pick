@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Picker for Claude Code conversations that are no longer running.
+# Row: <age>  <worktree>  <branch>  <title>
+# Enter resumes it with `claude-safe --resume` in the pane the picker was opened
+# from ($REX_ORIGIN_BLOCK). ^t, or no origin pane, opens it in a new window of
+# its worktree's session (`mux open`) instead.
+#
+# Usage: claude-resume-pick [rows]
+set -u
+
+LIMIT=150
+dim=$'\e[2m' cyan=$'\e[36m' reset=$'\e[0m'
+
+running_ids() {
+  local file pid
+  for file in "$HOME"/.claude/sessions/*.json; do
+    [ -e "$file" ] || continue
+    pid=$(basename "$file" .json)
+    kill -0 "$pid" 2>/dev/null && jq -r .sessionId "$file"
+  done
+}
+
+rows() {
+  local files=() row cwd
+  while IFS= read -r file; do files+=("$file"); done < <(ls -t "$HOME"/.claude/projects/*/*.jsonl 2>/dev/null | head -n "$LIMIT")
+  [ "${#files[@]}" -gt 0 ] || return
+  {
+    running_ids | sed 's/^/running:/'
+    stat -f 'mtime:%m:%N' "${files[@]}"
+    rg -m 1 -H -o --no-heading --no-line-number '"(cwd|entrypoint)":"([^"\\]|\\.)*"' "${files[@]}"
+    rg -H -o --no-heading --no-line-number '"(aiTitle|lastPrompt)":"([^"\\]|\\.)*"' "${files[@]}"
+    rg -H -o --no-heading --no-line-number '"gitBranch":"[^"]*"' "${files[@]}" | uniq
+  } | awk -v now="$(date +%s)" -v home="$HOME" -v dim="$dim" -v cyan="$cyan" -v reset="$reset" '
+    /^running:/ { running[substr($0, 9)] = 1; next }
+    /^mtime:/   { split($0, p, ":"); f = substr($0, length(p[2]) + 8); order[++n] = f; mtime[f] = p[2]; next }
+    {
+      i = index($0, ":\""); f = substr($0, 1, i - 1); rest = substr($0, i + 2)
+      j = index(rest, "\""); key = substr(rest, 1, j - 1); value = substr(rest, j + 3, length(rest) - j - 3)
+      gsub(/\\"/, "\"", value); gsub(/\\[nt]/, " ", value)
+      if (key == "cwd") cwd[f] = value
+      else if (key == "entrypoint") entry[f] = value
+      else if (key == "gitBranch") branch[f] = value
+      else if (key == "aiTitle") title[f] = value
+      else if (key == "lastPrompt") prompt[f] = substr(value, 1, 80)
+    }
+    END {
+      for (i = 1; i <= n; i++) {
+        f = order[i]
+        id = f; sub(/.*\//, "", id); sub(/\.jsonl$/, "", id)
+        name = (f in title) ? title[f] : prompt[f]
+        if (id in running || entry[f] != "cli" || cwd[f] == "" || name == "") continue
+        s = now - mtime[f]
+        a = s < 3600 ? int(s / 60) "m" : s < 86400 ? int(s / 3600) "h" : int(s / 86400) "d"
+        where = cwd[f]; if (index(where, home) == 1) where = "~" substr(where, length(home) + 1)
+        printf "%s%4s%s\t%s%s%s\t%s%s%s\t%s\t%s\t%s\n", dim, a, reset, cyan, where, reset, dim, branch[f], reset, name, id, cwd[f]
+      }
+    }
+  ' | while IFS= read -r row; do
+    cwd=${row##*$'\t'}
+    [ -d "$cwd" ] && printf '%s\n' "$row"
+  done
+}
+
+[ "${1:-}" = rows ] && { rows; exit 0; }
+
+FZF=(fzf-tmux -p 90%,90%)
+[ -n "${REX_BLOCK:-}" ] && FZF=(fzf)
+
+output=$(
+  rows | "${FZF[@]}" --no-border \
+    --expect ctrl-t \
+    --ansi \
+    --delimiter '\t' --with-nth 1,2,3,4 --accept-nth 5,6 \
+    --no-sort --prompt '↺  ' \
+    --list-border --input-border \
+    --header 'Resume a closed Claude conversation   ^t new tab   ^o xcode' --header-border \
+    --bind 'ctrl-o:execute-silent(open-session-xcode {6} &)' \
+    --color 'list-border:6,input-border:3,preview-border:4,header-bg:-1,header-border:6,current-bg:254,current-fg:-1,current-hl:5' \
+    --bind 'tab:down,btab:up' \
+    --preview-window 'right:50%:wrap' \
+    --preview "claude-pick-preview '' \"\$(ls \"\$HOME\"/.claude/projects/*/{5}.jsonl | head -n 1)\""
+) || exit 0
+
+key=${output%%$'\n'*}
+selection=${output#*$'\n'}
+id=${selection%%$'\t'*}
+cwd=${selection#*$'\t'}
+command="claude-safe --resume $id"
+
+if [ "$key" != ctrl-t ] && [ -n "${REX_ORIGIN_BLOCK:-}" ]; then
+  rex send -b "$REX_ORIGIN_BLOCK" "cd $(printf '%q' "$cwd") && $command" && rex send-key -b "$REX_ORIGIN_BLOCK" enter
+else
+  mux open "$cwd" claude "$command"
+fi || { echo; read -rsn1 -p "Press any key to close"; }

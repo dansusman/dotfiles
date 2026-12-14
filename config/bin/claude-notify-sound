@@ -26,7 +26,7 @@ is_focused() {
   local front
   front=$(osascript -e 'tell application "System Events" to name of first application process whose frontmost is true' 2>/dev/null)
   case "$front" in
-    ghostty|Ghostty|Warp|warp-oss) ;;
+    Rex|ghostty|Ghostty|Warp|warp-oss) ;;
     *) return 1 ;;
   esac
 

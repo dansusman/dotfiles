@@ -1,6 +1,6 @@
 #!/bin/bash
 # UserPromptSubmit hook: render newly-attached images inline via kitty graphics protocol.
-# Works in terminals supporting kitty graphics: Kitty, Ghostty, WezTerm.
+# Works in terminals supporting kitty graphics: Rex, Kitty, Ghostty, WezTerm.
 
 set -e
 

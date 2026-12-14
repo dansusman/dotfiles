@@ -10,6 +10,7 @@ All my config files for macOS.
     - `commit-helper`: config options for `generate-commit` script (Claude-powered conventional commit generator)
     - `karabiner`: configs for [Karabiner Elements](https://github.com/pqrs-org/Karabiner-Elements) with sublayering via [mxstbr](https://github.com/mxstbr/karabiner)
     - `pi`: settings, keybindings, skills, and extensions for [pi coding agent](https://github.com/mariozechner/pi-coding-agent)
+    - `rex`: `init.lua` for the [Rex](https://www.superlogical.com/rex) terminal multiplexer: tmux-style prefix keys, lazygit float, sesh and Claude pickers
     - `agents/skills`: symlink to [`dansusman/skills`](https://github.com/dansusman/skills) (cloned at `~/skills`). Source of truth for agent skills consumed by Claude Code (`~/.claude/skills`), pi (`~/.agents/skills`), and Warp (`~/warp/.claude/skills`).
     - `sketchybar`: i3-inspired bottom bar for macOS via [sketchybar](https://github.com/FelixKratz/SketchyBar)
     - `skhd`: keybinds for controlling yabai windows via [skhd](https://github.com/koekeishiya/skhd) - OUTDATED, not in use
@@ -55,7 +56,7 @@ All my config files for macOS.
 Here's a running list of things I enjoy using right now. A lot of them are macOS specific, but some are platform agnostic.
 
 ### Open Source ✅
-- [ghostty](https://github.com/ghostty-org/ghostty): fast terminal emulator, written by Mitchell Hashimoto
+- [rex](https://www.superlogical.com/rex): terminal with sessions, floating panes, and Lua config
 - [lazygit](https://github.com/jesseduffield/lazygit): incredibly powerful git TUI
 - [aerospace](https://github.com/nikitabobko/AeroSpace): i3-like tiling window manager for macOS
 - [sesh](https://github.com/joshmedeski/sesh): tmux session manager

@@ -187,6 +187,8 @@ cask "rocket"
 cask "spotify"
 # Minimal GUI for AI code agents
 cask "t3-code"
+# Chromium browser rendered inside the terminal
+cask "terminal-browser"
 # Menu bar OCR tool
 cask "trex"
 # Voice dictation tool

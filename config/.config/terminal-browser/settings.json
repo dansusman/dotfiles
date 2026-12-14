@@ -1,0 +1,5 @@
+{
+  "agent.glow": "off",
+  "telemetry.usage": "off",
+  "telemetry.crashReports": "off"
+}
