@@ -27,7 +27,6 @@ DISALLOWED=(
 )
 
 exec caffeinate -dims claude \
-  --verbose \
   --permission-mode bypassPermissions \
   "$@" \
   --disallowedTools "${DISALLOWED[@]}"
