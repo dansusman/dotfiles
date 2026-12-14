@@ -80,7 +80,7 @@ local function open_float(ctx, argv, cwd_for)
   local session_id, block_id = action_target(ctx)
   local command = { "env", "REX_ORIGIN_BLOCK=" .. (block_id or "") }
   for _, arg in ipairs(with_bin_path(argv)) do table.insert(command, arg) end
-  local _, err = rex.session.new_layer{
+  local created, err = rex.session.new_layer{
     session_id = session_id,
     bounds = { 0.05, 0.05, 0.9, 0.9 },
     focus  = true,
@@ -90,6 +90,9 @@ local function open_float(ctx, argv, cwd_for)
     },
   }
   if err ~= nil then error(err, 0) end
+  local focus = rex.json.encode{ session_id = session_id, layer_id = created.layer_id, state = "normal", focus = true }
+  rex.exec.start({ "sh", "-c", 'sleep 0.2; rex api call -s "$0" session.set_layer_state "$1"', session_id, focus },
+    { env = { PATH = TOOL_PATH }, detach = true })
 end
 
 local function new_session(label, cwd, command)
