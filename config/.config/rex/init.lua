@@ -13,9 +13,19 @@ end
 
 local function block_pwd(session_id, block_id)
   local r = terminal_call("pwd", session_id, block_id)
-  if r == nil or r.pwd == nil then return nil end
+  if r == nil or r.pwd == nil then
+    local p = terminal_call("process", session_id, block_id)
+    return p and p.foreground and p.foreground.cwd
+  end
   local path = r.pwd:gsub("^file://[^/]*", "")
   return (path:gsub("%%(%x%x)", function(hex) return string.char(tonumber(hex, 16)) end))
+end
+
+local function git_dir(session_id, block_id)
+  local r = rex.exec({ "sh", "-c", 'd=$(cat "$HOME/.cache/claude-repo/$0" 2>/dev/null) && [ -d "$d" ] && printf %s "$d"',
+    ((block_id or ""):gsub("^block:", "")) })
+  if r ~= nil and r.ok and r.stdout ~= "" then return r.stdout end
+  return block_pwd(session_id, block_id)
 end
 
 local function with_bin_path(argv)
@@ -66,7 +76,7 @@ local function action_target(ctx)
   return session_id, ctx.block_id or focused_block(session_id)
 end
 
-local function open_float(ctx, argv)
+local function open_float(ctx, argv, cwd_for)
   local session_id, block_id = action_target(ctx)
   local command = { "env", "REX_ORIGIN_BLOCK=" .. (block_id or "") }
   for _, arg in ipairs(with_bin_path(argv)) do table.insert(command, arg) end
@@ -76,7 +86,7 @@ local function open_float(ctx, argv)
     focus  = true,
     layout = rex.layout.block{
       flavor  = SHELL,
-      options = { cwd = block_pwd(session_id, block_id), command = command },
+      options = { cwd = (cwd_for or block_pwd)(session_id, block_id), command = command },
     },
   }
   if err ~= nil then error(err, 0) end
@@ -355,7 +365,7 @@ rex.action{
   title = "Review Changes in Plannotator",
   run   = function(ctx)
     local session_id, block_id = action_target(ctx)
-    local dir = block_pwd(session_id, block_id)
+    local dir = git_dir(session_id, block_id)
     if dir == nil then error("No directory for this pane", 0) end
     local started, err = rex.exec.start({ HOME .. "/bin/review-to-agent", dir }, {
       env = {
@@ -383,7 +393,7 @@ rex.action{
 rex.action{
   name  = "lazygit",
   title = "Lazygit",
-  run   = function(ctx) open_float(ctx, { "lazygit" }) end,
+  run   = function(ctx) open_float(ctx, { "env", "XDG_CONFIG_HOME=" .. HOME .. "/.config", "lazygit" }, git_dir) end,
 }
 
 rex.action{

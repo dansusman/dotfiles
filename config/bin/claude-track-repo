@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# PostToolUse hook: records the git repo Claude last edited in or cd'd into, keyed
+# by the Rex pane, for Rex's lazygit and review actions to open.
+set -euo pipefail
+[ -n "${REX_BLOCK:-}" ] || exit 0
+input=$(cat)
+path=$(jq -r '.tool_input.file_path // .tool_input.notebook_path // empty' <<<"$input")
+if [ -n "$path" ]; then
+  path=$(dirname "$path")
+else
+  command=$(jq -r '.tool_input.command // empty' <<<"$input")
+  path=$(sed -nE 's/^[[:space:]]*(cd|git -C)[[:space:]]+([^[:space:];&|]+).*/\2/p' <<<"$command" | head -n 1)
+  path=${path/#\~/$HOME}
+fi
+[ -n "$path" ] || exit 0
+repo=$(git -C "$path" rev-parse --show-toplevel 2>/dev/null) || exit 0
+dir="$HOME/.cache/claude-repo"
+mkdir -p "$dir"
+printf '%s\n' "$repo" >"$dir/${REX_BLOCK#block:}"
