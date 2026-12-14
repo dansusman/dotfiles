@@ -1,6 +1,12 @@
 local TERMINAL = "com.superlogical.terminal"
 local SHELL = "com.superlogical.terminal.shell"
 
+local HOME = os.getenv("HOME")
+local REPO = HOME .. "/Developer/notability"
+local GH_REPO = "Ginger-Labs/Notability"
+local REX_BIN = HOME .. "/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS"
+local TOOL_PATH = HOME .. "/bin:" .. HOME .. "/.local/bin:/opt/homebrew/bin:" .. REX_BIN .. ":/usr/bin:/bin"
+
 local function terminal_call(method, session_id, block_id)
   return rex.block.call(TERMINAL, method, { session_id = session_id, block_id = block_id })
 end
@@ -12,20 +18,23 @@ local function block_pwd(session_id, block_id)
   return (path:gsub("%%(%x%x)", function(hex) return string.char(tonumber(hex, 16)) end))
 end
 
-local function age(iso_time)
-  local y, mo, d, h, mi, s = iso_time:match("^(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)")
-  if y == nil then return "" end
-  local seconds = os.time() - os.time{ year = y, month = mo, day = d, hour = h, min = mi, sec = s }
-  if seconds < 60 then return seconds .. "s" end
-  if seconds < 3600 then return math.floor(seconds / 60) .. "m" end
-  if seconds < 86400 then return math.floor(seconds / 3600) .. "h" end
-  return math.floor(seconds / 86400) .. "d"
-end
-
 local function with_bin_path(argv)
-  local command = { "sh", "-c", 'PATH="$HOME/bin:$PATH" exec "$0" "$@"' }
+  local command = { "sh", "-c", 'PATH="' .. TOOL_PATH .. ':$PATH" exec "$0" "$@"' }
   for _, arg in ipairs(argv) do table.insert(command, arg) end
   return command
+end
+
+local function run(argv, timeout)
+  local r = rex.exec(argv, { env = { PATH = TOOL_PATH }, timeout = timeout or 15 })
+  if r == nil or not r.ok then
+    error(argv[1] .. " failed: " .. (r and r.stderr or "not found"), 0)
+  end
+  return r.stdout
+end
+
+local function slugify(text)
+  local slug = text:lower():gsub("[^a-z0-9]+", "-"):gsub("^-+", ""):sub(1, 30):gsub("-+$", "")
+  return slug
 end
 
 local function focused_block(session_id)
@@ -73,27 +82,266 @@ local function open_float(ctx, argv)
   if err ~= nil then error(err, 0) end
 end
 
-local function open_throwaway_session(label, argv)
-  local command = { "sh", "-c", 'PATH="$HOME/bin:$PATH" "$@"; rex kill "$REX_BLOCK"', "sh" }
-  for _, arg in ipairs(argv) do table.insert(command, arg) end
+local function new_session(label, cwd, command)
   local created, err = rex.call("session.create", {
     label           = label,
     initial_windows = { {
       window_label = label,
-      layout       = rex.layout.block{ flavor = SHELL, options = { cwd = os.getenv("HOME"), command = command } },
+      layout       = rex.layout.block{ flavor = SHELL, options = { cwd = cwd, command = command } },
     } },
   })
   if created == nil then error(err, 0) end
   rex.client.queue("session.select", { session_id = created.session_id })
 end
 
-local function open_picker(ctx, label, argv)
-  if attached_session(ctx) == nil then
-    open_throwaway_session(label, argv)
+local function shell_command(script, args)
+  local command = { "sh", "-c", 'PATH="' .. TOOL_PATH .. ':$PATH"; ' .. script, "sh" }
+  for _, arg in ipairs(args) do table.insert(command, arg) end
+  return command
+end
+
+local CLAUDE = { "claude" }
+local LOGIN_SHELL = { os.getenv("SHELL") or "/bin/zsh", "-l" }
+
+local NEW_WORKTREE = [[
+set -e
+cd "$REPO"
+name="$1"; shift
+n="$name"; i=2
+while git show-ref --verify --quiet "refs/heads/susman/$n" || [ -e "susman/$n" ]; do
+  n="$name-$i"; i=$((i + 1))
+done
+git fetch origin staging
+git worktree add "susman/$n" -b "susman/$n" origin/staging
+cd "susman/$n"
+exec "$@"
+]]
+
+local PR_WORKTREE = [[
+set -e
+cd "$REPO"
+number="$1"; ref="$2"; shift 2
+tree="agent/pr-$number-$(printf '%s' "$ref" | tr '/' '-' | tr -cd '[:alnum:]-')"
+if [ ! -d "$tree" ]; then
+  git fetch origin "$ref"
+  if git show-ref --verify --quiet "refs/heads/$ref"; then
+    git worktree add "$tree" "$ref"
   else
-    open_float(ctx, argv)
+    git worktree add "$tree" -b "$ref" "origin/$ref"
+  fi
+fi
+cd "$tree"
+exec "$@"
+]]
+
+local function in_repo(script, args, program)
+  local all = {}
+  for _, arg in ipairs(args) do table.insert(all, arg) end
+  for _, arg in ipairs(program) do table.insert(all, arg) end
+  return shell_command('REPO="' .. REPO .. '"; ' .. script, all)
+end
+
+local function ask_worktree_name()
+  local source = rex.ui.pick{
+    title = "New worktree",
+    items = {
+      { id = "purpose", title = "From a short purpose", icon = "branch" },
+      { id = "issue", title = "From an assigned GitHub issue", icon = "tag" },
+    },
+  }
+  if source == nil then return nil end
+
+  if source == "purpose" then
+    local purpose = rex.ui.input{ title = "What's this worktree for?", placeholder = "fix sticky note crash" }
+    return purpose and slugify(purpose)
+  end
+
+  local issues = rex.json.decode(run{
+    "gh", "issue", "list", "-R", GH_REPO, "--assignee", "@me", "--state", "open",
+    "--json", "number,title", "--limit", "50",
+  }) or {}
+  local items = {}
+  for _, issue in ipairs(issues) do
+    table.insert(items, { id = issue.number .. "-" .. slugify(issue.title), title = issue.title, subtitle = "#" .. issue.number })
+  end
+  if #items == 0 then error("No open issues assigned to you", 0) end
+  return rex.ui.pick{ title = "Issue", placeholder = "Filter", items = items }
+end
+
+local function start_worktree(program)
+  local name = ask_worktree_name()
+  if name == nil or name == "" then return end
+  new_session(name, REPO, in_repo(NEW_WORKTREE, { name }, program))
+end
+
+local function worktree_items(items)
+  local listed = run{ "git", "-C", REPO .. "/staging", "worktree", "list", "--porcelain" }
+  for entry in (listed .. "\n"):gmatch("(.-)\n\n") do
+    local path = entry:match("^worktree (%S+)")
+    local branch = entry:match("branch refs/heads/(%S+)")
+    if path and branch then
+      table.insert(items, { id = path, title = path:sub(#REPO + 2), subtitle = branch, icon = "folder" })
+    end
+  end
+  return items
+end
+
+local PLACES = {
+  { "staging", "Staging", function(command) new_session("staging", REPO .. "/staging", command) end },
+  { "review", "Review", function(command) new_session("review", REPO .. "/review", command) end },
+  { "existing_worktree", "a Worktree…", function(command)
+    local path = rex.ui.pick{ title = "Worktree", placeholder = "Filter", items = worktree_items{} }
+    if path ~= nil then new_session(path:match("[^/]+$"), path, command) end
+  end },
+  { "worktree", "a New Worktree…", function(command) start_worktree(command or LOGIN_SHELL) end },
+}
+
+for _, place in ipairs(PLACES) do
+  local name, title, open = place[1], place[2], place[3]
+  rex.action{ name = "claude_" .. name, title = "Claude in " .. title, run = function() open(with_bin_path(CLAUDE)) end }
+  rex.action{ name = "terminal_" .. name, title = "Terminal in " .. title, run = function() open(nil) end }
+end
+
+rex.action{
+  name  = "terminal_home",
+  title = "Terminal in ~",
+  run   = function() new_session("terminal", HOME, nil) end,
+}
+
+rex.action{
+  name  = "first_pass",
+  title = "First Pass on a PR…",
+  run   = function()
+    local prs = rex.json.decode(run{
+      "gh", "pr", "list", "-R", GH_REPO,
+      "--search", "review-requested:@me sort:updated-desc",
+      "--json", "number,title,author", "--limit", "30",
+    }) or {}
+    local items = {}
+    for _, pr in ipairs(prs) do
+      table.insert(items, {
+        id = tostring(pr.number), title = pr.title, subtitle = "#" .. pr.number,
+        detail = pr.author.login, icon = "branch",
+      })
+    end
+
+    local answer = rex.ui.pick{
+      title       = "First pass review",
+      placeholder = "Filter, or type a PR number",
+      confirm     = "Open review",
+      items       = items,
+      allow_other = true,
+    }
+    if answer == nil then return end
+    if type(answer) == "table" then answer = answer.text end
+    local number = answer:match("^%s*#?(%d+)%s*$")
+    if number == nil then error("Not a PR number: " .. answer, 0) end
+
+    new_session("review-" .. number, REPO .. "/review", with_bin_path{ "claude", "first pass " .. number })
+  end,
+}
+
+rex.action{
+  name  = "pr_worktree",
+  title = "Check Out My PR…",
+  run   = function()
+    local prs = rex.json.decode(run{
+      "gh", "pr", "list", "-R", GH_REPO, "--author", "@me",
+      "--json", "number,title,headRefName", "--limit", "50",
+    }) or {}
+    local items = {}
+    for _, pr in ipairs(prs) do
+      table.insert(items, {
+        id = pr.number .. " " .. pr.headRefName, title = pr.title,
+        subtitle = "#" .. pr.number .. "  ·  " .. pr.headRefName, icon = "branch",
+      })
+    end
+    if #items == 0 then error("No open PRs authored by you", 0) end
+
+    local choice = rex.ui.pick{ title = "Check out PR", placeholder = "Filter", items = items }
+    if choice == nil then return end
+    local number, ref = choice:match("^(%d+) (%S+)$")
+    new_session("pr-" .. number, REPO, in_repo(PR_WORKTREE, { number, ref }, with_bin_path(CLAUDE)))
+  end,
+}
+
+rex.action{
+  name  = "cleanup_worktree",
+  title = "Delete This Worktree and Session…",
+  run   = function(ctx)
+    local session_id, block_id = action_target(ctx)
+    local dir = block_pwd(session_id, block_id)
+    if dir == nil then error("No directory for this pane", 0) end
+    local root = run{ "git", "-C", dir, "rev-parse", "--show-toplevel" }:gsub("%s+$", "")
+    if root:sub(1, #REPO + 1) ~= REPO .. "/" or root == REPO .. "/staging" or root == REPO .. "/review" then
+      error("Not a disposable worktree: " .. root, 0)
+    end
+
+    local dirty = run{ "git", "-C", root, "status", "--porcelain" }
+    local _, changes = dirty:gsub("\n", "")
+    local choice = rex.ui.pick{
+      title = "Delete " .. root:sub(#REPO + 2) .. "?",
+      items = {
+        { id = "cancel", title = "Cancel" },
+        { id = "delete", title = "Delete worktree, branch, DerivedData and this session",
+          subtitle = changes > 0 and (changes .. " uncommitted changes will be lost") or "No uncommitted changes" },
+      },
+    }
+    if choice ~= "delete" then return end
+
+    local _, err = rex.session.new_layer{
+      session_id = session_id,
+      bounds = { 0.2, 0.2, 0.6, 0.5 },
+      focus  = true,
+      layout = rex.layout.block{
+        flavor  = SHELL,
+        options = {
+          cwd     = REPO,
+          command = shell_command(
+            'ntb_cleanup_session_worktree "$1" && rex api call -s "$2" session.destroy "{}" || { echo; read -r -p "Cleanup failed. Press Return to close."; }',
+            { root, session_id }),
+        },
+      },
+    }
+    if err ~= nil then error(err, 0) end
+  end,
+}
+
+local CLAUDE_STATES = {
+  blocked = { sesh = "waiting", priority = 2 },
+  error   = { sesh = "interrupted", priority = 3 },
+  done    = { sesh = "done", priority = 4 },
+  idle    = {},
+  working = { sesh = "running", priority = 1 },
+}
+
+local function claude_record(session_id, block_id)
+  local status = terminal_call("program_status", session_id, block_id)
+  for _, record in ipairs(status and status.records or {}) do
+    if record.effective_app == "claude-code" and CLAUDE_STATES[record.state] ~= nil then
+      return record
+    end
   end
 end
+
+rex.action{
+  name  = "review_changes",
+  title = "Review Changes in Plannotator",
+  run   = function(ctx)
+    local session_id, block_id = action_target(ctx)
+    local dir = block_pwd(session_id, block_id)
+    if dir == nil then error("No directory for this pane", 0) end
+    local started, err = rex.exec.start({ HOME .. "/bin/review-to-agent", dir }, {
+      env = {
+        PATH                = TOOL_PATH,
+        REX_ORIGIN_BLOCK    = block_id,
+        REX_ORIGIN_IS_AGENT = claude_record(session_id, block_id) and "1" or "0",
+      },
+      detach = true,
+    })
+    if started == nil then error(err, 0) end
+  end,
+}
 
 rex.action{
   name  = "xcode",
@@ -102,7 +350,7 @@ rex.action{
     local session_id, block_id = action_target(ctx)
     local dir = block_pwd(session_id, block_id)
     if dir == nil then error("No directory for this pane", 0) end
-    rex.exec{ "sh", "-c", '"$0" "$1" >/dev/null 2>&1 &', os.getenv("HOME") .. "/bin/open-session-xcode", dir }
+    rex.exec{ "sh", "-c", '"$0" "$1" >/dev/null 2>&1 &', HOME .. "/bin/open-session-xcode", dir }
   end,
 }
 
@@ -113,36 +361,27 @@ rex.action{
 }
 
 rex.action{
-  name  = "sesh_pick",
-  title = "Sesh Sessions…",
-  args  = { root = "boolean?" },
-  run   = function(ctx, args)
-    open_picker(ctx, "sesh", args.root and { "sesh-pick", "root" } or { "sesh-pick" })
-  end,
-}
-
-rex.action{
-  name  = "close_pane",
-  title = "Close Pane or Tab",
-  run   = function(ctx)
-    local session_id = action_target(ctx)
-    local view = rex.session.view{ session_id = session_id }
-    local panes = 0
-    for _, window in ipairs(view and view.windows or {}) do
-      if window.window_id == view.active_window_id then
-        for _, layer in ipairs(window.layers or {}) do
-          if layer.kind == "tiled" then panes = panes + #(layer.blocks or {}) end
-        end
-      end
-    end
-    rex.client.queue(panes <= 1 and "client.tab.close" or "pane.close")
-  end,
-}
-
-rex.action{
   name  = "claude_resume",
   title = "Resume Claude Conversation…",
-  run   = function(ctx) open_picker(ctx, "claude-resume", { "claude-resume-pick" }) end,
+  run   = function()
+    local rows = run({ HOME .. "/bin/claude-resume-pick", "rows" }, 30):gsub("\27%[[%d;]*m", "")
+    local items = {}
+    for line in rows:gmatch("[^\n]+") do
+      local age, where, branch, name, id, cwd = line:match("^%s*(.-)\t(.-)\t(.-)\t(.-)\t(.-)\t(.-)$")
+      if id then
+        table.insert(items, {
+          id = id .. "\t" .. cwd, title = name, detail = age, icon = "clock",
+          subtitle = where:gsub("^~/Developer/notability/", "") .. (branch ~= "" and ("  ·  " .. branch) or ""),
+        })
+      end
+    end
+    if #items == 0 then error("No closed Claude conversations", 0) end
+
+    local choice = rex.ui.pick{ title = "Resume conversation", placeholder = "Filter", confirm = "Resume", items = items }
+    if choice == nil then return end
+    local id, cwd = choice:match("^(.-)\t(.*)$")
+    new_session(cwd:match("[^/]+$"), cwd, with_bin_path{ "claude-safe", "--resume", id })
+  end,
 }
 
 rex.action{
@@ -158,7 +397,7 @@ rex.action{
       focus     = true,
       layout    = rex.layout.block{
         flavor  = SHELL,
-        options = { cwd = block_pwd(session_id, block_id), command = with_bin_path{ "claude" } },
+        options = { cwd = block_pwd(session_id, block_id), command = with_bin_path(CLAUDE) },
       },
     }
     if err ~= nil then error(err, 0) end
@@ -195,42 +434,10 @@ rex.action{
   end,
 }
 
-local CLAUDE_STATES = {
-  blocked = { rank = 0, glyph = "◐", sesh = "waiting", priority = 2 },
-  error   = { rank = 1, glyph = "⚠", sesh = "interrupted", priority = 3 },
-  done    = { rank = 2, glyph = "✓", sesh = "done", priority = 4 },
-  idle    = { rank = 2, glyph = " " },
-  working = { rank = 3, glyph = "●", sesh = "running", priority = 1 },
-}
-
 local function sessions()
   local list, err = rex.call("session.list")
   if list == nil then error(err, 0) end
   return list.sessions or {}
-end
-
-rex.action{
-  name  = "tab_goto",
-  title = "Go to Tab",
-  args  = { index = "number" },
-  run   = function(_, args)
-    local count = 0
-    for _, session in ipairs(sessions()) do
-      local view = rex.session.view{ session_id = session.session_id }
-      count = count + #(view and view.windows or {})
-    end
-    if count == 0 then return end
-    rex.client.queue("client.tab.goto", { index = math.min(args.index, count) })
-  end,
-}
-
-local function claude_record(session_id, block_id)
-  local status = terminal_call("program_status", session_id, block_id)
-  for _, record in ipairs(status and status.records or {}) do
-    if record.effective_app == "claude-code" and CLAUDE_STATES[record.state] ~= nil then
-      return record
-    end
-  end
 end
 
 local function placed_blocks(session_id)
@@ -242,56 +449,6 @@ local function placed_blocks(session_id)
   end
   return placed
 end
-
-local function claude_panes(skip_block_id)
-  local panes = {}
-  for _, session in ipairs(sessions()) do
-    for _, block in ipairs(placed_blocks(session.session_id)) do
-      local record = block.block_id ~= skip_block_id and claude_record(session.session_id, block.block_id)
-      if record then
-        table.insert(panes, {
-          session = session,
-          block   = block,
-          record  = record,
-          state   = CLAUDE_STATES[record.state],
-        })
-      end
-    end
-  end
-  table.sort(panes, function(a, b)
-    if a.state.rank ~= b.state.rank then return a.state.rank < b.state.rank end
-    return a.record.updated_at < b.record.updated_at
-  end)
-  return panes
-end
-
-rex.action{
-  name  = "claude_pick",
-  title = "Claude Sessions…",
-  run   = function(ctx)
-    local panes = claude_panes(ctx.block_id)
-    local items = {}
-    for _, pane in ipairs(panes) do
-      local title = terminal_call("title", pane.session.session_id, pane.block.block_id)
-      local dir = block_pwd(pane.session.session_id, pane.block.block_id) or ""
-      table.insert(items, {
-        id       = pane.session.session_id .. " " .. pane.block.block_id,
-        title    = pane.state.glyph .. "  " .. (title and title.title or pane.block.label),
-        subtitle = pane.session.label .. "  ·  " .. dir:gsub("^.*/", ""),
-        detail   = age(pane.record.updated_at),
-        icon     = "terminal",
-      })
-    end
-    if #items == 0 then error("No other active Claude sessions", 0) end
-
-    local choice = rex.ui.pick{ title = "Claude sessions", placeholder = "Filter", items = items }
-    if choice == nil then return end
-
-    local session_id, block_id = choice:match("^(%S+) (%S+)$")
-    rex.session.focus_block{ session_id = session_id, block_id = block_id }
-    rex.client.queue("session.select", { session_id = session_id })
-  end,
-}
 
 rex.action{
   name        = "session_summary",
@@ -321,51 +478,144 @@ rex.action{
   end,
 }
 
-rex.bind("ctrl+a>ctrl+a", "pane.send_key", { key = "ctrl+a" })
+local STATUS_LABELS = { working = "working", blocked = "waiting on you", error = "error", done = "done", idle = "idle" }
 
-rex.bind("ctrl+a>shift+n", "client.tab.previous")
-rex.bind("ctrl+a>n", "client.tab.next")
-for i = 1, 9 do
-  rex.bind("ctrl+a>" .. i, "tab_goto", { index = i })
+local function session_item(session)
+  local status
+  for _, block in ipairs(placed_blocks(session.session_id)) do
+    local record = claude_record(session.session_id, block.block_id)
+    if record then status = record.state end
+  end
+  local block_id = focused_block(session.session_id)
+  local dir = block_id and block_pwd(session.session_id, block_id) or ""
+  return {
+    id       = session.session_id,
+    title    = session.label,
+    subtitle = (dir:gsub("^" .. HOME:gsub("%p", "%%%0"), "~")),
+    detail   = status and ("Claude " .. STATUS_LABELS[status]) or "",
+    icon     = status and "terminal" or "folder",
+  }
 end
 
-rex.bind("ctrl+a>shift+j", "pane.resize", { amount = 5, direction = "down" })
-rex.bind("ctrl+a>shift+h", "pane.resize", { amount = 5, direction = "left" })
-rex.bind("ctrl+a>shift+l", "pane.resize", { amount = 5, direction = "right" })
+rex.action{
+  name  = "close_sessions",
+  title = "Close Sessions…",
+  run   = function(ctx)
+    local current = attached_session(ctx)
+    while true do
+      local items, this = {}, nil
+      for _, session in ipairs(sessions()) do
+        if session.session_id == current then
+          this = session_item(session)
+          this.title = this.title .. "  (this session)"
+        else
+          table.insert(items, session_item(session))
+        end
+      end
+      if this then table.insert(items, this) end
+      if #items == 0 then return end
 
-rex.bind("ctrl+a>v", "pane.split", { direction = "right" })
-rex.bind("ctrl+a>s", "pane.split", { direction = "down" })
-rex.bind("ctrl+a>c", "client.tab.new")
+      local session_id = rex.ui.pick{
+        title = "Close session", placeholder = "Filter  ·  ↩ closes  ·  esc done", confirm = "Close", items = items,
+      }
+      if session_id == nil then return end
+      if session_id == current then
+        local confirm = rex.ui.pick{
+          title = "Close this session?",
+          items = { { id = "cancel", title = "Cancel" }, { id = "close", title = "Close this session" } },
+        }
+        if confirm ~= "close" then return end
+        rex.call("session.destroy", { session_id = session_id, undoable = true })
+        return
+      end
+      rex.call("session.destroy", { session_id = session_id, undoable = true })
+    end
+  end,
+}
 
-rex.bind("ctrl+a>h", "pane.focus", { direction = "left" })
-rex.bind("ctrl+a>j", "pane.focus", { direction = "down" })
-rex.bind("ctrl+a>k", "pane.focus", { direction = "up" })
-rex.bind("ctrl+a>l", "pane.focus", { direction = "right" })
+rex.mode("new", { exclusive = true })
+rex.bind("cmd+n", "client.mode.enter", { name = "new", once = true })
+rex.mode("terminal", { exclusive = true })
+rex.bind("shift+cmd+n", "client.mode.enter", { name = "terminal", once = true })
 
-rex.bind("ctrl+a>x", "close_pane")
-rex.bind("ctrl+a>r", "client.config.reload")
+local SHORTCUTS = {
+  { "New Claude: ⌘N, then", {
+    { "new/h", "claude_staging", "Claude in staging" },
+    { "new/j", "claude_review", "Claude in review" },
+    { "new/k", "claude_existing_worktree", "Claude in an existing worktree…" },
+    { "new/l", "claude_worktree", "Claude in a new worktree…" },
+    { "new/f", "first_pass", "First pass on a PR…" },
+    { "new/p", "pr_worktree", "Check out my PR in a worktree…" },
+  } },
+  { "New terminal: ⇧⌘N, then", {
+    { "terminal/h", "terminal_staging", "Terminal in staging" },
+    { "terminal/j", "terminal_review", "Terminal in review" },
+    { "terminal/k", "terminal_existing_worktree", "Terminal in an existing worktree…" },
+    { "terminal/l", "terminal_worktree", "Terminal in a new worktree…" },
+    { "terminal/g", "terminal_home", "Terminal in ~" },
+  } },
+  { "In a session", {
+    { "cmd+t", "client.tab.new", "Terminal tab here", builtin = true },
+    { "shift+cmd+e", "claude_split", "Claude split beside this pane" },
+    { "shift+cmd+o", "claude_resume", "Resume a Claude conversation" },
+    { "cmd+g", "lazygit", "Lazygit" },
+    { "shift+cmd+g", "review_changes", "Review changes in Plannotator" },
+  } },
+  { "Move around", {
+    { "cmd+k", "session.switch", "Change session", builtin = true },
+    { "cmd+p", "pane.go_to", "Go to anything", builtin = true },
+    { "shift+cmd+k", "pane.go_to", "Go to anything (sesh muscle memory)" },
+    { "shift+cmd+w", "close_sessions", "Close sessions (pick several)" },
+    { "ctrl+cmd+g", "pane.go_to_directory", "Go to directory" },
+    { "cmd+.", "client.sidebar.activity.toggle", "Agent activity", builtin = true },
+    { "shift+cmd+p", "client.palette.toggle", "Command palette", builtin = true },
+  } },
+  { "Palette only", {
+    { nil, "pr_table", "PR comment tables…" },
+    { nil, "xcode", "Open worktree in Xcode" },
+    { nil, "cleanup_worktree", "Delete this worktree and session…" },
+  } },
+}
 
-rex.bind("ctrl+a>shift+k", "sesh_pick")
-rex.bind("shift+cmd+k", "sesh_pick")
-rex.bind("cmd+j", "sesh_pick")
-rex.bind("ctrl+a>shift+r", "sesh_pick", { root = true })
-rex.bind("shift+cmd+r", "sesh_pick", { root = true })
-rex.bind("ctrl+a>g", "lazygit")
-rex.bind("cmd+g", "lazygit")
-rex.bind("ctrl+a>q", "xcode")
-rex.bind("shift+cmd+x", "xcode")
-rex.bind("ctrl+a>shift+a", "claude_pick")
-rex.bind("shift+cmd+n", "claude_pick")
-rex.bind("ctrl+a>shift+o", "claude_resume")
-rex.bind("shift+cmd+o", "claude_resume")
-rex.bind("ctrl+a>shift+e", "claude_split")
-rex.bind("shift+cmd+e", "claude_split")
-rex.bind("ctrl+a>t", "pr_table")
-rex.bind("shift+cmd+t", "pr_table")
+local KEY_SYMBOLS = { ctrl = "⌃", alt = "⌥", shift = "⇧", cmd = "⌘", enter = "↩", ["/"] = "?" }
 
-rex.mode("repeat", { exclusive = true })
-rex.bind("ctrl+a>ctrl+r", "client.mode.enter", { name = "repeat" })
-rex.bind("repeat/enter", "client.mode.exit")
-rex.bind("repeat/escape", "client.mode.exit")
-rex.bind("repeat/shift+n", "client.tab.previous")
-rex.bind("repeat/n", "client.tab.next")
+local function key_label(key)
+  if key == nil then return "" end
+  local mode, rest = key:match("^(%w+)/(.+)$")
+  if mode == "new" then return "⌘N " .. rest:upper() end
+  if mode == "terminal" then return "⇧⌘N " .. rest:upper() end
+  local parts = {}
+  for part in key:gmatch("[^+]+") do table.insert(parts, part) end
+  local label = ""
+  for _, modifier in ipairs{ "ctrl", "alt", "shift", "cmd" } do
+    for _, part in ipairs(parts) do
+      if part == modifier then label = label .. KEY_SYMBOLS[modifier] end
+    end
+  end
+  local last = parts[#parts]
+  return label .. (KEY_SYMBOLS[last] or last:upper())
+end
+
+-- Rex's mode hint lists the most recently bound key first, so bind in reverse.
+for _, group in ipairs(SHORTCUTS) do
+  for i = #group[2], 1, -1 do
+    local shortcut = group[2][i]
+    if shortcut[1] and not shortcut.builtin then rex.bind(shortcut[1], shortcut[2]) end
+  end
+end
+
+rex.action{
+  name  = "cheat_sheet",
+  title = "Shortcut Cheat Sheet",
+  run   = function()
+    local items = {}
+    for _, group in ipairs(SHORTCUTS) do
+      for _, shortcut in ipairs(group[2]) do
+        table.insert(items, { id = shortcut[2], title = shortcut[3], subtitle = group[1], detail = key_label(shortcut[1]) })
+      end
+    end
+    local action = rex.ui.pick{ title = "Shortcuts", placeholder = "Filter", confirm = "Run", items = items }
+    if action ~= nil then rex.client.queue(action) end
+  end,
+}
+rex.bind("shift+cmd+/", "cheat_sheet")
