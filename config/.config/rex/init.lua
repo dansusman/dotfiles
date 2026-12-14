@@ -420,31 +420,30 @@ rex.action{
   end,
 }
 
+local function split_beside(ctx, options)
+  local session_id, block_id = action_target(ctx)
+  options.cwd = options.cwd or block_pwd(session_id, block_id)
+  local _, err = rex.session.new_split{
+    session_id = session_id,
+    anchor_id = block_id,
+    direction = "horizontal",
+    side      = "after",
+    focus     = true,
+    layout    = rex.layout.block{ flavor = SHELL, options = options },
+  }
+  if err ~= nil then error(err, 0) end
+end
+
 rex.action{
   name  = "claude_split",
   title = "Split with Claude Code",
-  run   = function(ctx)
-    local session_id, block_id = action_target(ctx)
-    local _, err = rex.session.new_split{
-      session_id = session_id,
-      anchor_id = block_id,
-      direction = "horizontal",
-      side      = "after",
-      focus     = true,
-      layout    = rex.layout.block{
-        flavor  = SHELL,
-        options = { cwd = block_pwd(session_id, block_id), command = with_bin_path(CLAUDE) },
-      },
-    }
-    if err ~= nil then error(err, 0) end
-  end,
+  run   = function(ctx) split_beside(ctx, { command = with_bin_path(CLAUDE) }) end,
 }
 
 rex.action{
   name  = "pr_table",
   title = "PR Comment Tables…",
   run   = function(ctx)
-    local session_id, block_id = action_target(ctx)
     local listed = rex.exec{ "sh", "-c", 'ls -t "$HOME"/.claude/pr-tables/*/*.html 2>/dev/null' }
     local items = {}
     for path in listed.stdout:gmatch("[^\n]+") do
@@ -455,18 +454,7 @@ rex.action{
 
     local choice = rex.ui.pick{ title = "PR tables", placeholder = "Filter", items = items }
     if choice == nil then return end
-    local _, err = rex.session.new_split{
-      session_id = session_id,
-      anchor_id = block_id,
-      direction = "horizontal",
-      side      = "after",
-      focus     = true,
-      layout    = rex.layout.block{
-        flavor  = SHELL,
-        options = { command = { "terminal-browser", "open", choice } },
-      },
-    }
-    if err ~= nil then error(err, 0) end
+    split_beside(ctx, { command = { "terminal-browser", "open", choice } })
   end,
 }
 
