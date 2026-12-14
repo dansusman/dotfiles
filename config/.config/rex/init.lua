@@ -360,6 +360,60 @@ local function claude_record(session_id, block_id)
   end
 end
 
+local function start_review(session_id, block_id, dir)
+  local started, err = rex.exec.start({ HOME .. "/bin/review-to-agent", dir }, {
+    env = {
+      PATH                = TOOL_PATH,
+      REX_ORIGIN_BLOCK    = block_id,
+      REX_ORIGIN_IS_AGENT = claude_record(session_id, block_id) and "1" or "0",
+    },
+    detach = true,
+  })
+  if started == nil then error(err, 0) end
+end
+
+local CHANGE_COUNTS = [[
+for repo in "$@"; do
+  (
+    case "$repo" in "$0"/*) untracked=-uno ;; *) untracked= ;; esac
+    printf '%s\t%s\n' "$(git -C "$repo" status --porcelain $untracked 2>/dev/null | wc -l | tr -d ' ')" "$repo"
+  ) &
+done
+wait
+]]
+
+local function pick_repo(title)
+  local repos, seen = {}, {}
+  local function add(path)
+    if path ~= nil and path ~= "" and not seen[path] then seen[path] = true; table.insert(repos, path) end
+  end
+  for _, item in ipairs(worktree_items{}) do add(item.id) end
+  add(HOME .. "/.dotfiles")
+  add(HOME .. "/skills")
+  local tracked = rex.exec{ "sh", "-c", 'cat "$HOME"/.cache/claude-repo/* 2>/dev/null' }
+  for path in tracked.stdout:gmatch("[^\n]+") do add(path) end
+
+  local argv = { "sh", "-c", CHANGE_COUNTS, REPO }
+  for _, repo in ipairs(repos) do table.insert(argv, repo) end
+  local counted = {}
+  for count, path in run(argv):gmatch("(%d+)\t([^\n]+)") do
+    table.insert(counted, { count = tonumber(count), path = path })
+  end
+  table.sort(counted, function(x, y)
+    if x.count ~= y.count then return x.count > y.count end
+    return x.path < y.path
+  end)
+
+  local items = {}
+  for _, repo in ipairs(counted) do
+    table.insert(items, {
+      id = repo.path, title = repo.path:match("[^/]+$"), subtitle = repo.path:gsub("^" .. HOME, "~"),
+      detail = repo.count == 0 and "clean" or repo.count .. " changed", icon = "folder",
+    })
+  end
+  return rex.ui.pick{ title = title, placeholder = "Filter", items = items }
+end
+
 rex.action{
   name  = "review_changes",
   title = "Review Changes in Plannotator",
@@ -367,15 +421,17 @@ rex.action{
     local session_id, block_id = action_target(ctx)
     local dir = git_dir(session_id, block_id)
     if dir == nil then error("No directory for this pane", 0) end
-    local started, err = rex.exec.start({ HOME .. "/bin/review-to-agent", dir }, {
-      env = {
-        PATH                = TOOL_PATH,
-        REX_ORIGIN_BLOCK    = block_id,
-        REX_ORIGIN_IS_AGENT = claude_record(session_id, block_id) and "1" or "0",
-      },
-      detach = true,
-    })
-    if started == nil then error(err, 0) end
+    start_review(session_id, block_id, dir)
+  end,
+}
+
+rex.action{
+  name  = "review_changes_in",
+  title = "Review Changes in a Repo…",
+  run   = function(ctx)
+    local session_id, block_id = action_target(ctx)
+    local dir = pick_repo("Review changes in")
+    if dir ~= nil then start_review(session_id, block_id, dir) end
   end,
 }
 
@@ -390,10 +446,21 @@ rex.action{
   end,
 }
 
+local LAZYGIT = { "env", "XDG_CONFIG_HOME=" .. HOME .. "/.config", "lazygit" }
+
 rex.action{
   name  = "lazygit",
   title = "Lazygit",
-  run   = function(ctx) open_float(ctx, { "env", "XDG_CONFIG_HOME=" .. HOME .. "/.config", "lazygit" }, git_dir) end,
+  run   = function(ctx) open_float(ctx, LAZYGIT, git_dir) end,
+}
+
+rex.action{
+  name  = "lazygit_in",
+  title = "Lazygit in a Repo…",
+  run   = function(ctx)
+    local dir = pick_repo("Lazygit in")
+    if dir ~= nil then open_float(ctx, LAZYGIT, function() return dir end) end
+  end,
 }
 
 rex.action{
@@ -588,6 +655,8 @@ rex.mode("new", { exclusive = true })
 rex.bind("cmd+n", "client.mode.enter", { name = "new", once = true })
 rex.mode("terminal", { exclusive = true })
 rex.bind("shift+cmd+n", "client.mode.enter", { name = "terminal", once = true })
+rex.mode("git", { exclusive = true })
+rex.bind("shift+cmd+g", "client.mode.enter", { name = "git", once = true })
 
 local SHORTCUTS = {
   { "New Claude: ⌘N, then", {
@@ -607,12 +676,17 @@ local SHORTCUTS = {
     { "terminal/l", "terminal_worktree", "Terminal in a new worktree…" },
     { "terminal/g", "terminal_home", "Terminal in ~" },
   } },
+  { "Git changes: ⇧⌘G, then", {
+    { "git/enter", "review_changes", "Review here in Plannotator" },
+    { "git/r", "review_changes_in", "Review in a repo…" },
+    { "git/g", "lazygit", "Lazygit here" },
+    { "git/l", "lazygit_in", "Lazygit in a repo…" },
+  } },
   { "In a session", {
     { "cmd+t", "client.tab.new", "Terminal tab here", builtin = true },
     { "shift+cmd+e", "claude_split", "Claude split beside this pane" },
     { "shift+cmd+o", "claude_resume", "Resume a Claude conversation" },
-    { "cmd+g", "lazygit", "Lazygit" },
-    { "shift+cmd+g", "review_changes", "Review changes in Plannotator" },
+    { "cmd+g", "lazygit", "Lazygit here" },
     { "shift+cmd+t", "pr_table", "PR comment tables (open or generate)" },
   } },
   { "Move around", {
@@ -637,11 +711,12 @@ local SHORTCUTS = {
 
 local KEY_SYMBOLS = { ctrl = "⌃", alt = "⌥", shift = "⇧", cmd = "⌘", enter = "↩", ["/"] = "?" }
 
+local MODE_KEYS = { new = "⌘N", terminal = "⇧⌘N", git = "⇧⌘G" }
+
 local function key_label(key)
   if key == nil then return "" end
   local mode, rest = key:match("^(%w+)/(.+)$")
-  if mode == "new" then return "⌘N " .. (KEY_SYMBOLS[rest] or rest:upper()) end
-  if mode == "terminal" then return "⇧⌘N " .. (KEY_SYMBOLS[rest] or rest:upper()) end
+  if mode ~= nil then return MODE_KEYS[mode] .. " " .. (KEY_SYMBOLS[rest] or rest:upper()) end
   local parts = {}
   for part in key:gmatch("[^+]+") do table.insert(parts, part) end
   local label = ""
