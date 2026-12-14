@@ -202,6 +202,32 @@ for _, place in ipairs(PLACES) do
   rex.action{ name = "terminal_" .. name, title = "Terminal in " .. title, run = function() open(nil) end }
 end
 
+local function new_tab_here(ctx, label, command)
+  local session_id, block_id = action_target(ctx)
+  local _, err = rex.session.new_window{
+    session_id   = session_id,
+    window_label = label,
+    focus        = true,
+    layout       = rex.layout.block{
+      flavor  = SHELL,
+      options = { cwd = block_pwd(session_id, block_id), command = command },
+    },
+  }
+  if err ~= nil then error(err, 0) end
+end
+
+rex.action{
+  name  = "claude_here",
+  title = "Claude Tab Here",
+  run   = function(ctx) new_tab_here(ctx, "claude", with_bin_path(CLAUDE)) end,
+}
+
+rex.action{
+  name  = "terminal_here",
+  title = "Terminal Tab Here",
+  run   = function(ctx) new_tab_here(ctx, nil, nil) end,
+}
+
 rex.action{
   name  = "terminal_home",
   title = "Terminal in ~",
@@ -540,6 +566,7 @@ rex.bind("shift+cmd+n", "client.mode.enter", { name = "terminal", once = true })
 
 local SHORTCUTS = {
   { "New Claude: ⌘N, then", {
+    { "new/enter", "claude_here", "Claude tab here" },
     { "new/h", "claude_staging", "Claude in staging" },
     { "new/j", "claude_review", "Claude in review" },
     { "new/k", "claude_existing_worktree", "Claude in an existing worktree…" },
@@ -548,6 +575,7 @@ local SHORTCUTS = {
     { "new/p", "pr_worktree", "Check out my PR in a worktree…" },
   } },
   { "New terminal: ⇧⌘N, then", {
+    { "terminal/enter", "terminal_here", "Terminal tab here" },
     { "terminal/h", "terminal_staging", "Terminal in staging" },
     { "terminal/j", "terminal_review", "Terminal in review" },
     { "terminal/k", "terminal_existing_worktree", "Terminal in an existing worktree…" },
@@ -582,8 +610,8 @@ local KEY_SYMBOLS = { ctrl = "⌃", alt = "⌥", shift = "⇧", cmd = "⌘", ent
 local function key_label(key)
   if key == nil then return "" end
   local mode, rest = key:match("^(%w+)/(.+)$")
-  if mode == "new" then return "⌘N " .. rest:upper() end
-  if mode == "terminal" then return "⇧⌘N " .. rest:upper() end
+  if mode == "new" then return "⌘N " .. (KEY_SYMBOLS[rest] or rest:upper()) end
+  if mode == "terminal" then return "⇧⌘N " .. (KEY_SYMBOLS[rest] or rest:upper()) end
   local parts = {}
   for part in key:gmatch("[^+]+") do table.insert(parts, part) end
   local label = ""
