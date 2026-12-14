@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# claude-pick preview: your last prompt and Claude's last reply from the
+# transcript, then as much of the live pane's tail as fits.
+#
+# Usage: claude-pick-preview <pane_target|''> <jsonl>
+set -u
+
+target=$1 jsonl=$2
+width=${FZF_PREVIEW_COLUMNS:-80}
+height=${FZF_PREVIEW_LINES:-40}
+bold=$'\e[1m' cyan=$'\e[36m' magenta=$'\e[35m' dim=$'\e[2m' reset=$'\e[0m'
+
+last_text() {
+  tail -n 2000 "$jsonl" 2>/dev/null | jq -r --arg role "$1" '
+    select(.type == $role and .isMeta != true and .isSidechain != true)
+    | .message.content
+    | if type == "string" then . else ([.[] | select(.type == "text") | .text] | join("\n")) end
+    | select(test("^\\s*(<|\\[|$)") | not)
+    | gsub("\n"; " ") | @json
+  ' | tail -n 1 | jq -r .
+}
+
+excerpt() {
+  printf '%s' "$1" | fold -s -w "$width" | head -n "$2"
+}
+
+header=$(
+  prompt=$(last_text user)
+  reply=$(last_text assistant)
+  [ -n "$prompt" ] && printf '%s%sYou%s\n%s\n\n' "$bold" "$cyan" "$reset" "$(excerpt "$prompt" 4)"
+  [ -n "$reply" ] && printf '%s%sClaude%s\n%s\n\n' "$bold" "$magenta" "$reset" "$(excerpt "$reply" 8)"
+  printf '%s%s%s' "$dim" "$(printf '─%.0s' $(seq 1 "$width"))" "$reset"
+)
+
+printf '%s\n' "$header"
+remaining=$((height - $(printf '%s\n' "$header" | wc -l)))
+[ "$remaining" -gt 0 ] && [ -n "$target" ] || exit 0
+tmux capture-pane -ep -t "$target" \
+  | awk 'NF { last = NR } { line[NR] = $0 } END { for (i = 1; i <= last; i++) print line[i] }' \
+  | tail -n "$remaining"
