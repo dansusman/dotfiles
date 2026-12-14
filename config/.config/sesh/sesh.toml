@@ -3,7 +3,7 @@ sort_order = ["tmux", "config", "tmuxinator", "zoxide"]
 # default
 
 [default_session]
-preview_command = "eza --all --git-ignore --tree --icons=always --color=always --level=1 {}"
+preview_command = "eza --all --tree --icons=always --color=always --level=1 {}"
 
 # general development
 
