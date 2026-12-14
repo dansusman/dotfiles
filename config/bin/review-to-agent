@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Review a repo's changes in Plannotator, shown in a terminal-browser split beside
+# REX_ORIGIN_BLOCK. With REX_ORIGIN_IS_AGENT=1, the feedback goes to that pane's Claude.
+#
+# Usage: review-to-agent <dir>
+set -euo pipefail
+
+dir="$1"
+pane="$REX_ORIGIN_BLOCK"
+log=$(mktemp -t plannotator-log)
+result=$(mktemp -t plannotator-result)
+
+PLANNOTATOR_BROWSER=none plannotator review --json "$dir" >"$result" 2>"$log" &
+review=$!
+trap 'kill "$review" 2>/dev/null || true' EXIT
+
+url=""
+for _ in $(seq 30); do
+  url=$(grep -o 'http://localhost:[0-9]*' "$log" | head -n 1 || true)
+  [ -n "$url" ] && break
+  sleep 0.5
+done
+[ -n "$url" ] || exit 1
+
+browser=$(rex split -b "$pane" --split=right --ratio 60 --json -- terminal-browser open "$url" | jq -r '.block_ids[0]')
+
+wait "$review"
+if [[ "$browser" == block:* ]]; then
+  rex api call -s "$pane" block.close "{\"block_id\":\"$browser\",\"keep_last\":true}" >/dev/null 2>&1 || true
+fi
+
+decision=$(jq -r .decision "$result")
+[ "$decision" = "dismissed" ] && exit 0
+[ "${REX_ORIGIN_IS_AGENT:-}" = "1" ] || exit 0
+
+feedback="$(mktemp -t plannotator-review).md"
+jq -r .message "$result" >"$feedback"
+rex send -b "$pane" "Code review ($decision) from Plannotator is in $feedback. Read it and address it."
+rex send-key -b "$pane" enter
