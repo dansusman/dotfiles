@@ -440,21 +440,48 @@ rex.action{
   run   = function(ctx) split_beside(ctx, { command = with_bin_path(CLAUDE) }) end,
 }
 
+local PR_TABLES = HOME .. "/.claude/pr-tables/" .. GH_REPO:gsub("/", "-")
+local PR_FEEDBACK_QUERY = [[query { viewer { login } search(query: "repo:]] .. GH_REPO .. [[ is:pr is:open author:@me", type: ISSUE, first: 50) {
+  nodes { ... on PullRequest { number title reviews(first: 100) { nodes { author { login } } } } } } }]]
+local PR_FEEDBACK_JQ = [=[.data.viewer.login as $me | [.data.search.nodes[]
+  | {number, title, reviewers: ([.reviews.nodes[].author.login] | unique | map(select(. != $me)))}
+  | select(.reviewers | length > 0)]]=]
+
 rex.action{
   name  = "pr_table",
   title = "PR Comment Tables…",
   run   = function(ctx)
-    local listed = rex.exec{ "sh", "-c", 'ls -t "$HOME"/.claude/pr-tables/*/*.html 2>/dev/null' }
+    local prs = rex.json.decode(run{ "gh", "api", "graphql", "-f", "query=" .. PR_FEEDBACK_QUERY, "--jq", PR_FEEDBACK_JQ })
     local items = {}
-    for path in listed.stdout:gmatch("[^\n]+") do
-      local repo, num = path:match("([^/]+)/(%d+)%.html$")
-      if repo ~= nil then table.insert(items, { id = path, title = "#" .. num, subtitle = repo }) end
+    for _, pr in ipairs(prs or {}) do
+      table.insert(items, {
+        id = "new " .. pr.number, title = pr.title, subtitle = "Generate table for #" .. pr.number,
+        detail = table.concat(pr.reviewers, ", "), icon = "branch",
+      })
     end
-    if #items == 0 then error("No PR tables yet", 0) end
+    local listed = rex.exec{ "sh", "-c", 'ls -t "$0"/*.html 2>/dev/null', PR_TABLES }
+    for path in listed.stdout:gmatch("[^\n]+") do
+      local number = path:match("(%d+)%.html$")
+      table.insert(items, { id = "open " .. path, title = "#" .. number, subtitle = "Open existing table", icon = "folder" })
+    end
+    if #items == 0 then error("No PRs with feedback and no saved tables", 0) end
 
-    local choice = rex.ui.pick{ title = "PR tables", placeholder = "Filter", items = items }
+    local choice = rex.ui.pick{
+      title       = "PR comment tables",
+      placeholder = "Filter, or type a PR number to generate",
+      items       = items,
+      allow_other = true,
+    }
     if choice == nil then return end
-    split_beside(ctx, { command = { "terminal-browser", "open", choice } })
+    if type(choice) == "table" then choice = choice.text end
+    local kind, arg = choice:match("^(%a+) (.+)$")
+    if kind == "open" then
+      split_beside(ctx, { command = { "terminal-browser", "open", arg } })
+      return
+    end
+    local number = kind == "new" and arg or choice:match("^%s*#?(%d+)%s*$")
+    if number == nil then error("Not a PR number: " .. choice, 0) end
+    split_beside(ctx, { cwd = REPO .. "/staging", command = with_bin_path{ "claude", "pr table for " .. number } })
   end,
 }
 
