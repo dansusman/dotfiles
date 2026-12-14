@@ -650,14 +650,16 @@ rex.action{
   name  = "cheat_sheet",
   title = "Shortcut Cheat Sheet",
   run   = function()
-    local items = {}
+    local items, actions = {}, {}
     for _, group in ipairs(SHORTCUTS) do
       for _, shortcut in ipairs(group[2]) do
-        table.insert(items, { id = shortcut[2], title = shortcut[3], subtitle = group[1], detail = key_label(shortcut[1]) })
+        local id = tostring(#items + 1)
+        actions[id] = shortcut[2]
+        table.insert(items, { id = id, title = shortcut[3], subtitle = group[1], detail = key_label(shortcut[1]) })
       end
     end
-    local action = rex.ui.pick{ title = "Shortcuts", placeholder = "Filter", confirm = "Run", items = items }
-    if action ~= nil then rex.client.queue(action) end
+    local choice = rex.ui.pick{ title = "Shortcuts", placeholder = "Filter", confirm = "Run", items = items }
+    if choice ~= nil then rex.client.queue(actions[choice]) end
   end,
 }
 rex.bind("shift+cmd+/", "cheat_sheet")
