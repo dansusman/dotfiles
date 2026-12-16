@@ -95,16 +95,21 @@ local function open_float(ctx, argv, cwd_for)
     { env = { PATH = TOOL_PATH }, detach = true })
 end
 
-local function new_session(label, cwd, command)
+local function show_soon(ctx, session_id, window_id)
+  local select = 'sleep 0.2; rex -C "$0" do session.select session_id="$1"' .. (window_id and ' window_id="$2"' or "")
+  rex.exec.start({ "sh", "-c", select, ctx.client_id, session_id, window_id },
+    { env = { PATH = TOOL_PATH }, detach = true })
+end
+
+local function new_session(ctx, label, cwd, command)
   local created, err = rex.call("session.create", {
     label           = label,
     initial_windows = { {
-      window_label = label,
       layout       = rex.layout.block{ flavor = SHELL, options = { cwd = cwd, command = command } },
     } },
   })
   if created == nil then error(err, 0) end
-  rex.client.queue("session.select", { session_id = created.session_id })
+  show_soon(ctx, created.session_id)
 end
 
 local function shell_command(script, args)
@@ -113,7 +118,7 @@ local function shell_command(script, args)
   return command
 end
 
-local CLAUDE = { "claude" }
+local CLAUDE = { "claude-safe" }
 local LOGIN_SHELL = { os.getenv("SHELL") or "/bin/zsh", "-l" }
 
 local NEW_WORKTREE = [[
@@ -181,10 +186,10 @@ local function ask_worktree_name()
   return rex.ui.pick{ title = "Issue", placeholder = "Filter", items = items }
 end
 
-local function start_worktree(program)
+local function start_worktree(ctx, program)
   local name = ask_worktree_name()
   if name == nil or name == "" then return end
-  new_session(name, REPO, in_repo(NEW_WORKTREE, { name }, program))
+  new_session(ctx, name, REPO, in_repo(NEW_WORKTREE, { name }, program))
 end
 
 local function worktree_items(items)
@@ -200,24 +205,24 @@ local function worktree_items(items)
 end
 
 local PLACES = {
-  { "staging", "Staging", function(command) new_session("staging", REPO .. "/staging", command) end },
-  { "review", "Review", function(command) new_session("review", REPO .. "/review", command) end },
-  { "existing_worktree", "a Worktree…", function(command)
+  { "staging", "Staging", function(ctx, command) new_session(ctx, "staging", REPO .. "/staging", command) end },
+  { "review", "Review", function(ctx, command) new_session(ctx, "review", REPO .. "/review", command) end },
+  { "existing_worktree", "a Worktree…", function(ctx, command)
     local path = rex.ui.pick{ title = "Worktree", placeholder = "Filter", items = worktree_items{} }
-    if path ~= nil then new_session(path:match("[^/]+$"), path, command) end
+    if path ~= nil then new_session(ctx, path:match("[^/]+$"), path, command) end
   end },
-  { "worktree", "a New Worktree…", function(command) start_worktree(command or LOGIN_SHELL) end },
+  { "worktree", "a New Worktree…", function(ctx, command) start_worktree(ctx, command or LOGIN_SHELL) end },
 }
 
 for _, place in ipairs(PLACES) do
   local name, title, open = place[1], place[2], place[3]
-  rex.action{ name = "claude_" .. name, title = "Claude in " .. title, run = function() open(with_bin_path(CLAUDE)) end }
-  rex.action{ name = "terminal_" .. name, title = "Terminal in " .. title, run = function() open(nil) end }
+  rex.action{ name = "claude_" .. name, title = "Claude in " .. title, run = function(ctx) open(ctx, with_bin_path(CLAUDE)) end }
+  rex.action{ name = "terminal_" .. name, title = "Terminal in " .. title, run = function(ctx) open(ctx, nil) end }
 end
 
 local function new_tab_here(ctx, label, command)
   local session_id, block_id = action_target(ctx)
-  local _, err = rex.session.new_window{
+  local created, err = rex.session.new_window{
     session_id   = session_id,
     window_label = label,
     focus        = true,
@@ -227,12 +232,13 @@ local function new_tab_here(ctx, label, command)
     },
   }
   if err ~= nil then error(err, 0) end
+  show_soon(ctx, session_id, created.window_id)
 end
 
 rex.action{
   name  = "claude_here",
   title = "Claude Tab Here",
-  run   = function(ctx) new_tab_here(ctx, "claude", with_bin_path(CLAUDE)) end,
+  run   = function(ctx) new_tab_here(ctx, nil, with_bin_path(CLAUDE)) end,
 }
 
 rex.action{
@@ -244,13 +250,13 @@ rex.action{
 rex.action{
   name  = "terminal_home",
   title = "Terminal in ~",
-  run   = function() new_session("terminal", HOME, nil) end,
+  run   = function(ctx) new_session(ctx, "terminal", HOME, nil) end,
 }
 
 rex.action{
   name  = "first_pass",
   title = "First Pass on a PR…",
-  run   = function()
+  run   = function(ctx)
     local prs = rex.json.decode(run{
       "gh", "pr", "list", "-R", GH_REPO,
       "--search", "review-requested:@me sort:updated-desc",
@@ -276,14 +282,14 @@ rex.action{
     local number = answer:match("^%s*#?(%d+)%s*$")
     if number == nil then error("Not a PR number: " .. answer, 0) end
 
-    new_session("review-" .. number, REPO .. "/review", with_bin_path{ "claude", "first pass " .. number })
+    new_session(ctx, "review-" .. number, REPO .. "/review", with_bin_path{ "claude-safe", "first pass " .. number })
   end,
 }
 
 rex.action{
   name  = "pr_worktree",
   title = "Check Out My PR…",
-  run   = function()
+  run   = function(ctx)
     local prs = rex.json.decode(run{
       "gh", "pr", "list", "-R", GH_REPO, "--author", "@me",
       "--json", "number,title,headRefName", "--limit", "50",
@@ -300,7 +306,7 @@ rex.action{
     local choice = rex.ui.pick{ title = "Check out PR", placeholder = "Filter", items = items }
     if choice == nil then return end
     local number, ref = choice:match("^(%d+) (%S+)$")
-    new_session("pr-" .. number, REPO, in_repo(PR_WORKTREE, { number, ref }, with_bin_path(CLAUDE)))
+    new_session(ctx, "pr-" .. number, REPO, in_repo(PR_WORKTREE, { number, ref }, with_bin_path(CLAUDE)))
   end,
 }
 
@@ -469,7 +475,7 @@ rex.action{
 rex.action{
   name  = "claude_resume",
   title = "Resume Claude Conversation…",
-  run   = function()
+  run   = function(ctx)
     local rows = run({ HOME .. "/bin/claude-resume-pick", "rows" }, 30):gsub("\27%[[%d;]*m", "")
     local items = {}
     for line in rows:gmatch("[^\n]+") do
@@ -486,7 +492,7 @@ rex.action{
     local choice = rex.ui.pick{ title = "Resume conversation", placeholder = "Filter", confirm = "Resume", items = items }
     if choice == nil then return end
     local id, cwd = choice:match("^(.-)\t(.*)$")
-    new_session(cwd:match("[^/]+$"), cwd, with_bin_path{ "claude-safe", "--resume", id })
+    new_session(ctx, cwd:match("[^/]+$"), cwd, with_bin_path{ "claude-safe", "--resume", id })
   end,
 }
 
@@ -551,7 +557,7 @@ rex.action{
     end
     local number = kind == "new" and arg or choice:match("^%s*#?(%d+)%s*$")
     if number == nil then error("Not a PR number: " .. choice, 0) end
-    split_beside(ctx, { cwd = REPO .. "/staging", command = with_bin_path{ "claude", "pr table for " .. number } })
+    split_beside(ctx, { cwd = REPO .. "/staging", command = with_bin_path{ "claude-safe", "pr table for " .. number } })
   end,
 }
 
