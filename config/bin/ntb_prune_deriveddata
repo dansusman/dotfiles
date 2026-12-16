@@ -1,0 +1,25 @@
+#!/bin/bash
+# Remove Xcode DerivedData folders whose workspace no longer exists on disk.
+# Catches worktrees removed without git-wr / ntb_cleanup_*. Pass -n for a dry run.
+set -euo pipefail
+
+DRY_RUN=false
+[ "${1:-}" = "-n" ] && DRY_RUN=true
+
+DERIVED_DATA="$HOME/Library/Developer/Xcode/DerivedData"
+[ -d "$DERIVED_DATA" ] || exit 0
+
+for dd in "$DERIVED_DATA"/*-*; do
+  [ -d "$dd" ] || continue
+  workspace=$(plutil -extract WorkspacePath raw "$dd/info.plist" 2>/dev/null || true)
+  if [ -n "$workspace" ] && [ -e "$workspace" ]; then
+    continue
+  fi
+  # A folder without info.plist may be one Xcode is creating right now.
+  if [ -z "$workspace" ] && [ -z "$(find "$dd" -maxdepth 0 -mtime +0)" ]; then
+    continue
+  fi
+  size=$(du -sh "$dd" | cut -f1)
+  echo "$(basename "$dd") ($size) ${workspace:-no workspace recorded}"
+  $DRY_RUN || rm -rf "$dd"
+done
