@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GitHub PR Real Diffstat
 // @namespace    http://tampermonkey.net/
-// @version      1.1
+// @version      1.5
 // @description  Show a PR's +/- for real code next to GitHub's diffstat, splitting out tests, docs, and generated files, and sort changed files by lines changed
 // @author       Dan Susman
 // @match        https://github.com/*
@@ -231,15 +231,14 @@
     function makeBadge(totals, showStats) {
         const badge = document.createElement('span');
         badge.id = BADGE_ID;
-        badge.className = 'd-flex flex-items-start gap-2';
+        badge.className = 'd-flex flex-column flex-items-end gap-1';
         badge.append(makeSortToggle());
         if (showStats) badge.append(makeStats(totals));
         return badge;
     }
 
-    function findDiffstatRow() {
-        const label = [...document.querySelectorAll('.sr-only')].find(el => el.textContent.startsWith('Lines changed:'));
-        return label?.parentElement ?? null;
+    function findBellButton() {
+        return document.querySelector('[data-telemetry-action^="pull_requests.notifications."]');
     }
 
     function placeFallback(badge) {
@@ -254,14 +253,14 @@
     function placeBadge(totals, showStats, start) {
         if (document.getElementById(BADGE_ID)) return;
 
-        const row = findDiffstatRow();
-        if (row) {
+        const anchor = findBellButton()?.parentElement;
+        if (anchor) {
             const badge = makeBadge(totals, showStats);
-            badge.style.cssText = 'position: absolute; right: 0; bottom: 100%; margin-bottom: 2px; white-space: nowrap;';
-            row.style.position = 'relative';
-            row.append(badge);
+            badge.style.cssText = 'position: absolute; right: 0; top: 100%; margin-top: 8px; z-index: 10; white-space: nowrap; padding-left: 8px; background: var(--bgColor-default, #fff);';
+            anchor.style.position = 'relative';
+            anchor.append(badge);
         } else if (Date.now() - start > FALLBACK_DELAY_MS) {
-            console.warn('GitHub PR Real Diffstat: no "Lines changed:" label found, using corner badge');
+            console.warn('GitHub PR Real Diffstat: no notifications bell found, using corner badge');
             placeFallback(makeBadge(totals, showStats));
         }
     }
