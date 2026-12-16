@@ -19,6 +19,7 @@ This directory contains various utility scripts for development and system autom
 
 - **`claude-notify-sound`** - Hook script for Claude Code `Notification` and `Stop` events. Plays a random chime from `assets/chimes/` (never the same twice in a row) and posts a macOS notification when the Rex/Ghostty/tmux pane is not focused. Wired up in `~/.claude/settings.json` hooks. Chimes are resolved relative to the script (symlink-safe).
 - **`claude-safe`** - Launch `claude --dangerously-skip-permissions` with a curated `--disallowedTools` list that blocks remote-mutating actions (push, PR create/edit/merge, gh write APIs). Aliased to `cs` in `.zsh_aliases`.
+- **`gh-pending-review <pr> <json>`** - Create a pending (never submitted) PR review from a `{commit_id, body, comments}` payload. Refuses any `event` key and checks the result is `PENDING`. The one deliberate exception to `claude-safe`'s `gh api -X POST` block, used by the first-pass-review skill.
 - **`install-claude-commit`** - Install Claude commit message generator
 
 ### System Utilities

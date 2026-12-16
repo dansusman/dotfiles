@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Create a PENDING (unsubmitted) review on a PR in the current repo from a JSON payload
+# ({commit_id, body, comments[]}). Refuses any payload that could submit the review.
+# The one narrow exception to claude-safe's `gh api -X POST` block.
+set -euo pipefail
+
+if [[ $# -ne 2 || ! "$1" =~ ^[0-9]+$ || ! -f "$2" ]]; then
+  echo "usage: gh-pending-review <pr-number> <review.json>" >&2
+  exit 2
+fi
+pr=$1
+payload=$2
+
+jq -e 'type == "object" and (has("event") | not) and (keys - ["commit_id", "body", "comments"] | length == 0)' "$payload" >/dev/null || {
+  echo "gh-pending-review: payload may only contain commit_id, body and comments (no event)" >&2
+  exit 1
+}
+
+gh api -X POST "repos/{owner}/{repo}/pulls/$pr/reviews" --input "$payload" \
+  --jq 'if .state == "PENDING" then .html_url else error("review was not left pending: \(.state)") end'
