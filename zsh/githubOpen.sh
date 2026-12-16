@@ -11,4 +11,4 @@ then
     help
 fi
 
-open "https://github.com/Ginger-Labs/Notability/pull/$1"
+"$HOME/bin/openurl" "https://github.com/Ginger-Labs/Notability/pull/$1"

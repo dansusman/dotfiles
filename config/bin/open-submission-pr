@@ -18,4 +18,4 @@ if [[ -z "$pr_url" ]]; then
     exit 1
 fi
 
-open "$pr_url"
+"$HOME/bin/openurl" "$pr_url"
