@@ -575,6 +575,12 @@ rex.action{
   end,
 }
 
+rex.action{
+  name  = "agents",
+  title = "Agent Dashboard",
+  run   = function(ctx) open_float(ctx, { "env", "AGENTS_CLIENT=" .. (ctx.client_id or ""), "rex-agents" }) end,
+}
+
 local function split_beside(ctx, options)
   local session_id, block_id = action_target(ctx)
   options.cwd = options.cwd or block_pwd(session_id, block_id)
@@ -776,6 +782,7 @@ local SHORTCUTS = {
     { "shift+cmd+t", "pr_table", "PR comment tables (open or generate)" },
   } },
   { "Move around", {
+    { "cmd+j", "agents", "Agent dashboard" },
     { "cmd+k", "session.switch", "Change session", builtin = true },
     { "cmd+p", "pane.go_to", "Go to anything", builtin = true },
     { "shift+cmd+k", "pane.go_to", "Go to anything (sesh muscle memory)" },
