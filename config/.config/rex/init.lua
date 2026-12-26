@@ -204,6 +204,22 @@ local function worktree_items(items)
   return items
 end
 
+local function pick_directory()
+  local items = {}
+  for path in run{ "zoxide", "query", "--list" }:gmatch("[^\n]+") do
+    table.insert(items, { id = path, title = path:match("[^/]+$") or path, subtitle = path:gsub("^" .. HOME, "~"), icon = "folder" })
+  end
+  local choice = rex.ui.pick{
+    title       = "Directory",
+    placeholder = "Filter, or type a path",
+    items       = items,
+    allow_other = true,
+  }
+  if type(choice) ~= "table" then return choice end
+  local typed = choice.text:gsub("^%s+", ""):gsub("%s+$", ""):gsub("^~", HOME)
+  return (run{ "sh", "-c", 'cd "$HOME" && cd -- "$1" && pwd', "sh", typed }:gsub("\n$", ""))
+end
+
 local PLACES = {
   { "staging", "Staging", function(ctx, command) new_session(ctx, "staging", REPO .. "/staging", command) end },
   { "review", "Review", function(ctx, command) new_session(ctx, "review", REPO .. "/review", command) end },
@@ -212,6 +228,10 @@ local PLACES = {
     if path ~= nil then new_session(ctx, path:match("[^/]+$"), path, command) end
   end },
   { "worktree", "a New Worktree…", function(ctx, command) start_worktree(ctx, command or LOGIN_SHELL) end },
+  { "directory", "a Directory…", function(ctx, command)
+    local path = pick_directory()
+    if path ~= nil then new_session(ctx, path:match("[^/]+$") or path, path, command) end
+  end },
 }
 
 for _, place in ipairs(PLACES) do
@@ -674,6 +694,7 @@ local SHORTCUTS = {
     { "new/j", "claude_review", "Claude in review" },
     { "new/k", "claude_existing_worktree", "Claude in an existing worktree…" },
     { "new/l", "claude_worktree", "Claude in a new worktree…" },
+    { "new/d", "claude_directory", "Claude in a directory…" },
     { "new/f", "first_pass", "First pass on a PR…" },
     { "new/p", "pr_worktree", "Check out my PR in a worktree…" },
   } },
@@ -683,6 +704,7 @@ local SHORTCUTS = {
     { "terminal/j", "terminal_review", "Terminal in review" },
     { "terminal/k", "terminal_existing_worktree", "Terminal in an existing worktree…" },
     { "terminal/l", "terminal_worktree", "Terminal in a new worktree…" },
+    { "terminal/d", "terminal_directory", "Terminal in a directory…" },
     { "terminal/g", "terminal_home", "Terminal in ~" },
   } },
   { "Git changes: ⇧⌘G, then", {
