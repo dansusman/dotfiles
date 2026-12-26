@@ -1,23 +1,12 @@
 #!/bin/bash
-# Open URL(s) in Firefox Developer Edition.
-# Passes the URL as a binary argument instead of a LaunchServices Apple Event.
-# A cold-starting Firefox can drop the Apple Event (blank page on first launch).
-# Cold start launches the app detached via LaunchServices first, then hands the
-# URL to the running instance. The handoff runs in the foreground: launchers
-# like Tuna kill the command's process tree on exit, so a backgrounded handoff
-# dies before it delivers.
+# Open URL(s) in Firefox Developer Edition through LaunchServices.
+# Never exec the firefox binary directly: from a launchd agent like Karabiner it
+# can't reach the running instance, starts a second one and hits the profile lock
+# ("Profile Missing"). A cold-starting Firefox can drop the URL Apple Event, so
+# cold start passes the URLs as launch arguments instead.
 
-firefox='/Applications/Firefox Developer Edition.app/Contents/MacOS/firefox'
-
-if [[ ! -x "$firefox" ]]; then
-    echo "Firefox Developer Edition not found at $firefox" >&2
-    exit 1
+if pgrep -qf '/Applications/Firefox Developer Edition.app/Contents/MacOS/firefox'; then
+    open -a 'Firefox Developer Edition' "$@"
+else
+    open -a 'Firefox Developer Edition' --args "$@"
 fi
-
-if ! pgrep -qf "$firefox"; then
-    open -a "Firefox Developer Edition"
-    until pgrep -qf "$firefox"; do sleep 0.1; done
-    sleep 1
-fi
-
-"$firefox" "$@" >/dev/null 2>&1
