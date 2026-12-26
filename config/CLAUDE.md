@@ -25,6 +25,7 @@ These rules are mine and they win. When a project rule, repo `CLAUDE.md`/`AGENTS
 - Avoid `lazy var`; prefer simple initialization in `init`. If that's not possible, ask permission first and explain why it's necessary.
 - Avoid the `+` operator for list concatenation.
 - Never build or test unless I ask.
+- Simulators: reuse an existing one instead of creating new ones. Treat any Booted simulator as another session's and pick a Shutdown one whose runtime fits. Create one only when none fits. Shut down only the ones you booted.
 - Once the implementation is final and code review is done, run the Xcode MCP `XcodeRefreshCodeIssuesInFile` on every touched Swift file, then fix every error it reports and re-run until clean. Don't run it mid-implementation. This doesn't count as a build. It needs Xcode open with the workspace, and cross-module results can be stale until a real build.
 - Always look for existing unit test suites when adding new cases instead of adding a brand new one. Prefer adding new cases to existing suites over new specialized suites just for a few new cases.
 - Avoid adding new top level `enum` wrappers whenever possible. Reuse existing locations instead. Look for an existing spot in code to place the new methods. Only after failing, consider adding an `enum`.
@@ -45,12 +46,13 @@ These rules are mine and they win. When a project rule, repo `CLAUDE.md`/`AGENTS
 
 ### PR description layout (Notability create-pr skill)
 
-Use this body structure, in this order. It replaces the skill's template wherever the two differ. Reference: Ginger-Labs/Notability#62137.
+The skill's template and `describing-changes.md` cover the overview, evidence, Test Steps and Dev QA. Add one section to them:
 
-1. `### Human Description` followed by my words verbatim (fix typos only). Ask me for this if I haven't given it; it is not optional.
-2. `### LLM Slop` with the Claude-written summary inside `<details><summary>Click to reveal</summary>` (blank line after the summary and before `</details>`).
-3. Include the "Refs #XYZ, or Fixes #XYZ" in the Human Description section not LLM Slop
-4. Screenshots and videos go in their own `### Screenshots/Demos` section between Human Description and LLM Slop, inside `<details><summary>Click to reveal</summary>` (same blank-line rule). Never inside LLM Slop.
+1. Overview: a brief description, with the "Refs #XYZ" or "Fixes #XYZ" line on top.
+2. Evidence: screenshots, videos, charts and data.
+3. `### More details`: everything else Claude wrote, inside `<details><summary>Click to reveal</summary>`, collapsed by default. Leave a blank line after the summary and before `</details>`.
+4. Test Steps.
+5. Dev QA.
 
 Test Steps: put shared setup (device, account, flags) in its own first bullet, stated once. Never "Same setup as step N". Don't note known or unrelated bugs in steps.
 
