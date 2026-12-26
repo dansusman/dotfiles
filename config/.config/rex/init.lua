@@ -112,6 +112,12 @@ local function new_session(ctx, label, cwd, command)
   show_soon(ctx, created.session_id)
 end
 
+local function sessions()
+  local list, err = rex.call("session.list")
+  if list == nil then error(err, 0) end
+  return list.sessions or {}
+end
+
 local function shell_command(script, args)
   local command = { "sh", "-c", 'PATH="' .. TOOL_PATH .. ':$PATH"; ' .. script, "sh" }
   for _, arg in ipairs(args) do table.insert(command, arg) end
@@ -119,6 +125,10 @@ local function shell_command(script, args)
 end
 
 local CLAUDE = { "claude-safe" }
+local CLAUDE_IN_SHARED_SESSION = {
+  "claude-safe", "--append-system-prompt",
+  "This Rex session is already named and other tabs share it. Never run `rex session rename`, even if other instructions say to.",
+}
 local LOGIN_SHELL = { os.getenv("SHELL") or "/bin/zsh", "-l" }
 
 local NEW_WORKTREE = [[
@@ -240,31 +250,80 @@ for _, place in ipairs(PLACES) do
   rex.action{ name = "terminal_" .. name, title = "Terminal in " .. title, run = function(ctx) open(ctx, nil) end }
 end
 
-local function new_tab_here(ctx, label, command)
-  local session_id, block_id = action_target(ctx)
+local function open_tab(ctx, session_id, cwd, command)
   local created, err = rex.session.new_window{
-    session_id   = session_id,
-    window_label = label,
-    focus        = true,
-    layout       = rex.layout.block{
-      flavor  = SHELL,
-      options = { cwd = block_pwd(session_id, block_id), command = command },
-    },
+    session_id = session_id,
+    focus      = true,
+    layout     = rex.layout.block{ flavor = SHELL, options = { cwd = cwd, command = command } },
   }
   if err ~= nil then error(err, 0) end
   show_soon(ctx, session_id, created.window_id)
 end
 
+local function new_tab_here(ctx, command)
+  local session_id, block_id = action_target(ctx)
+  open_tab(ctx, session_id, block_pwd(session_id, block_id), command)
+end
+
+local SCRATCH = "scratch"
+
+rex.action{
+  name  = "claude_scratch",
+  title = "Claude in Scratch",
+  run   = function(ctx)
+    local cwd, command = REPO .. "/staging", with_bin_path(CLAUDE_IN_SHARED_SESSION)
+    for _, session in ipairs(sessions()) do
+      if session.label == SCRATCH then return open_tab(ctx, session.session_id, cwd, command) end
+    end
+    new_session(ctx, SCRATCH, cwd, command)
+  end,
+}
+
 rex.action{
   name  = "claude_here",
   title = "Claude Tab Here",
-  run   = function(ctx) new_tab_here(ctx, nil, with_bin_path(CLAUDE)) end,
+  run   = function(ctx) new_tab_here(ctx, with_bin_path(CLAUDE_IN_SHARED_SESSION)) end,
+}
+
+rex.action{
+  name  = "promote_tab",
+  title = "Promote Tab to Its Own Session…",
+  run   = function(ctx)
+    local session_id, block_id = action_target(ctx)
+    local view, view_err = rex.session.view{ session_id = session_id }
+    if view == nil then error(view_err, 0) end
+    local current = block_id and terminal_call("title", session_id, block_id)
+    local suggested = slugify(current and current.title or "")
+
+    local typed = rex.ui.input{ title = "Name the new session", placeholder = suggested }
+    if typed == nil then return end
+    local label = slugify(typed)
+    if label == "" then label = suggested end
+    if label == "" then error("Type a name for the session", 0) end
+
+    if #view.windows == 1 then
+      local _, err = rex.call("session.set_label", { session_id = session_id, label = label })
+      if err ~= nil then error(err, 0) end
+      return
+    end
+
+    local created, create_err = rex.call("session.create", { label = label })
+    if created == nil then error(create_err, 0) end
+    local moved, move_err = rex.call("session.transfer_window", {
+      session_id = session_id, window_id = view.active_window_id, to_session_id = created.session_id, focus = true,
+    })
+    if moved == nil then
+      rex.call("session.destroy", { session_id = created.session_id })
+      error(move_err, 0)
+    end
+    show_soon(ctx, created.session_id, view.active_window_id)
+  end,
 }
 
 rex.action{
   name  = "terminal_here",
   title = "Terminal Tab Here",
-  run   = function(ctx) new_tab_here(ctx, nil, nil) end,
+  run   = function(ctx) new_tab_here(ctx, nil) end,
 }
 
 rex.action{
@@ -581,12 +640,6 @@ rex.action{
   end,
 }
 
-local function sessions()
-  local list, err = rex.call("session.list")
-  if list == nil then error(err, 0) end
-  return list.sessions or {}
-end
-
 local function placed_blocks(session_id)
   local placed = {}
   rex.call("session.attach", { session_id = session_id })
@@ -689,7 +742,9 @@ rex.bind("shift+cmd+g", "client.mode.enter", { name = "git", once = true })
 
 local SHORTCUTS = {
   { "New Claude: ⌘N, then", {
-    { "new/enter", "claude_here", "Claude tab here" },
+    { "new/enter", "claude_scratch", "Claude in scratch" },
+    { "new/t", "claude_here", "Related Claude tab here" },
+    { "new/s", "promote_tab", "Promote this tab to its own session…" },
     { "new/h", "claude_staging", "Claude in staging" },
     { "new/j", "claude_review", "Claude in review" },
     { "new/k", "claude_existing_worktree", "Claude in an existing worktree…" },
