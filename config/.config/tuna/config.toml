@@ -393,57 +393,19 @@ label = 'dump'
         type = 'savedCommand'
 
 [[comboMode.bindings]]
-iconPath = 'bell.badge'
+iconPath = 'checklist'
 key = 'g'
-label = 'GitHub notis'
+label = 'Daily Review Dashboard'
 
     [comboMode.bindings.destination]
-    type = 'group'
+    type = 'command'
 
-        [[comboMode.bindings.destination.bindings]]
-        iconPath = 'tray.and.arrow.up'
-        key = 'o'
-        label = 'Open all + mark read'
-
-            [comboMode.bindings.destination.bindings.destination]
-            type = 'command'
-
-                [comboMode.bindings.destination.bindings.destination.command]
-                actionIdentifier = 'tuna.common-actions/run-text-as-shell-command'
-                behavior = 'run'
-                presentation = 'automatic'
-                subjectIdentifiers = [ 'text:~/bin/gh-notis open' ]
-                type = 'savedCommand'
-
-        [[comboMode.bindings.destination.bindings]]
-        iconPath = 'checkmark.circle'
-        key = 'c'
-        label = 'Clear without opening'
-
-            [comboMode.bindings.destination.bindings.destination]
-            type = 'command'
-
-                [comboMode.bindings.destination.bindings.destination.command]
-                actionIdentifier = 'tuna.common-actions/run-text-as-shell-command'
-                behavior = 'run'
-                presentation = 'automatic'
-                subjectIdentifiers = [ 'text:~/bin/gh-notis clear' ]
-                type = 'savedCommand'
-
-        [[comboMode.bindings.destination.bindings]]
-        iconPath = 'safari'
-        key = 'i'
-        label = 'Open inbox'
-
-            [comboMode.bindings.destination.bindings.destination]
-            type = 'command'
-
-                [comboMode.bindings.destination.bindings.destination.command]
-                actionIdentifier = 'tuna.common-actions/run-text-as-shell-command'
-                behavior = 'run'
-                presentation = 'automatic'
-                subjectIdentifiers = [ 'text:~/bin/openurl https://github.com/notifications' ]
-                type = 'savedCommand'
+        [comboMode.bindings.destination.command]
+        actionIdentifier = 'tuna.common-actions/run-text-as-shell-command'
+        behavior = 'run'
+        presentation = 'automatic'
+        subjectIdentifiers = [ 'text:~/bin/openurl https://localhost:4747' ]
+        type = 'savedCommand'
 
 [hotkeys]
 custom = []
